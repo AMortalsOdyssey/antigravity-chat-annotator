@@ -5,10 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildClientBundle } from '../src/injector.mjs';
+import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
 test('v1.4.0 UX & stability: streaming O(1) skip, 1-4 hotkeys, code-block quoting, undo toast, hover preview, cross-conv quote pull', async () => {
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (!fs.existsSync(chrome)) return;
+  const chrome = findChromeExecutable();
+  if (!chrome) return;
 
   const tmpDir = process.env.CHAT_ANNOTATOR_SCREENSHOT_DIR || path.join(os.tmpdir(), 'chat-annotator-qa');
   fs.mkdirSync(tmpDir, { recursive: true });
@@ -215,7 +216,7 @@ test('v1.4.0 UX & stability: streaming O(1) skip, 1-4 hotkeys, code-block quotin
   fs.writeFileSync(htmlPath, html, 'utf8');
 
   const dumpOut = await new Promise((resolve, reject) => {
-    const c = spawn(chrome, ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn(chrome, ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     c.stdout.on('data', (d) => (out += String(d)));
     c.on('error', reject);
@@ -223,7 +224,7 @@ test('v1.4.0 UX & stability: streaming O(1) skip, 1-4 hotkeys, code-block quotin
   });
 
   await new Promise((resolve, reject) => {
-    const c = spawn(chrome, ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngPath}`, `file://${htmlPath}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn(chrome, ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngPath}`, toFileUrl(htmlPath)], { stdio: ['ignore', 'pipe', 'pipe'] });
     c.on('error', reject);
     c.on('close', () => resolve());
   });

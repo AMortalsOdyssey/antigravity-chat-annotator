@@ -413,6 +413,7 @@
       <span class="stats" id="stats-text">正在加载…</span>
     </div>
     <div class="top-actions">
+      <button type="button" class="btn" id="btn-lang" title="Switch language / 切换语言">EN</button>
       <button type="button" class="btn" id="btn-refresh">刷新</button>
       <button type="button" class="btn" id="btn-export" disabled>复制 MD</button>
       <button type="button" class="btn btn-primary" id="btn-attach" style="display:none" disabled>附加到消息</button>
@@ -426,7 +427,7 @@
           <button type="button" class="tab" data-kind="all" data-active="1">全部</button>
           <button type="button" class="tab" data-kind="comments">有评论</button>
           <button type="button" class="tab" data-kind="highlights">仅高亮</button>
-          <button type="button" class="tab" data-kind="unresolved">待处理</button>
+          <button type="button" class="tab" data-kind="unresolved">未完成</button>
         </div>
         <div class="chips" id="color-chips">
           <button type="button" class="chip" data-color="" data-active="1">全部色</button>
@@ -549,8 +550,90 @@ const applyDocTheme = IV;
 const applyHostVars = wV;
 const applyHostFont = TV;
 
-const COLOR_LABEL = { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题' };
+const HUB_I18N = {
+  zh: {
+    colors: { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题' },
+    loading: '正在加载…',
+    langSwitch: 'EN',
+    refresh: '刷新',
+    copyMd: '复制 MD',
+    attach: (n) => '附加到消息 (' + n + ')',
+    navAria: '项目与会话导航',
+    allMarks: '全部标记',
+    projectsSec: '项目与会话',
+    tabs: { all: '全部', comments: '有评论', highlights: '仅高亮', unresolved: '未完成' },
+    allColors: '全部色',
+    searchPh: '搜索原文或评论…',
+    stats: (a, c, u) => a + ' 标记 · ' + c + ' 评论 · ' + u + ' 未完成',
+    empty: '当前筛选下暂无标记。在聊天正文中划选文字即可创建。',
+    groupMeta: (p, n) => p + ' · ' + n + ' 条',
+    agentPrefix: 'Agent：',
+    replyPh: '补充评论并回车保存…',
+    save: '保存',
+    doneTag: ' · 已完成',
+    comment: '评论',
+    copy: '复制',
+    done: '已完成',
+    markDone: '完成',
+    del: '删除',
+    undo: '撤销',
+    toastCopied: '已复制到剪贴板',
+    toastDeleted: '已删除标记',
+    toastRestored: '已恢复标记',
+    toastNoExport: '当前筛选下无可导出的内容',
+    toastCopiedMd: '已复制 Markdown 笔记',
+    toastAttached: (n) => '已附加 ' + n + ' 条标记到下条消息',
+    ctxQuote: '原文：',
+    ctxComments: '评论：',
+    ctxGroup: (n) => '对话标记 (' + n + ')',
+  },
+  en: {
+    colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue' },
+    loading: 'Loading…',
+    langSwitch: '中文',
+    refresh: 'Refresh',
+    copyMd: 'Copy MD',
+    attach: (n) => 'Attach (' + n + ')',
+    navAria: 'Projects & chats',
+    allMarks: 'All Notes',
+    projectsSec: 'Projects & Chats',
+    tabs: { all: 'All', comments: 'Notes', highlights: 'Marks', unresolved: 'Open' },
+    allColors: 'All',
+    searchPh: 'Search highlights or notes…',
+    stats: (a, c, u) => a + ' marks · ' + c + ' notes · ' + u + ' open',
+    empty: 'No highlights match this filter. Select text in any chat to add one.',
+    groupMeta: (p, n) => p + ' · ' + n,
+    agentPrefix: 'Agent: ',
+    replyPh: 'Add a note and press Enter…',
+    save: 'Save',
+    doneTag: ' · Done',
+    comment: 'Note',
+    copy: 'Copy',
+    done: 'Done',
+    markDone: 'Finish',
+    del: 'Delete',
+    undo: 'Undo',
+    toastCopied: 'Copied to clipboard',
+    toastDeleted: 'Highlight deleted',
+    toastRestored: 'Highlight restored',
+    toastNoExport: 'Nothing to export in this filter',
+    toastCopiedMd: 'Copied Markdown notes',
+    toastAttached: (n) => 'Attached ' + n + ' annotations to next message',
+    ctxQuote: 'Quote: ',
+    ctxComments: 'Notes:',
+    ctxGroup: (n) => 'Annotations (' + n + ')',
+  },
+};
+
+function detectDefaultLang(hint) {
+  const raw = String(hint || navigator.language || '').trim();
+  if (/^zh\b/i.test(raw)) return 'zh';
+  return 'en';
+}
+
 const state = {
+  lang: detectDefaultLang(),
+  langManual: false,
   projects: [],
   totals: { annotationCount: 0, commentCount: 0, unresolvedCount: 0, conversationCount: 0 },
   hits: [],
@@ -563,6 +646,41 @@ const state = {
   canUpdateContext: false,
   connected: false,
 };
+
+function tDict() {
+  return HUB_I18N[state.lang] || HUB_I18N.zh;
+}
+
+function colorLabel(c) {
+  const dict = tDict().colors;
+  return dict[c] || dict.amber;
+}
+
+function applyStaticLabels() {
+  const t = tDict();
+  document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+  document.getElementById('btn-lang').textContent = t.langSwitch;
+  document.getElementById('btn-refresh').textContent = t.refresh;
+  document.getElementById('btn-export').textContent = t.copyMd;
+  document.getElementById('nav-pane').setAttribute('aria-label', t.navAria);
+  document.getElementById('search-input').placeholder = t.searchPh;
+  document.querySelectorAll('#kind-tabs .tab').forEach((btn) => {
+    const k = btn.dataset.kind;
+    if (t.tabs[k]) btn.textContent = t.tabs[k];
+  });
+  document.querySelectorAll('#color-chips .chip').forEach((chip) => {
+    const c = chip.dataset.color || '';
+    chip.textContent = '';
+    if (!c) {
+      chip.textContent = t.allColors;
+    } else {
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.dataset.color = c;
+      chip.append(dot, document.createTextNode(colorLabel(c)));
+    }
+  });
+}
 
 let toastTimer = null;
 function showToast(msg, undoFn) {
@@ -577,7 +695,7 @@ function showToast(msg, undoFn) {
     const u = document.createElement('button');
     u.type = 'button';
     u.className = 'mini-btn';
-    u.textContent = '撤销';
+    u.textContent = tDict().undo;
     u.onclick = async () => { t.remove(); await undoFn(); };
     t.appendChild(u);
   }
@@ -609,7 +727,7 @@ async function copyText(text) {
   }
 }
 
-const app = new AppClass({ name: 'Chat Annotator Hub', version: '1.5.0' }, {});
+const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.0.0' }, {});
 
 function applySnapshot(data) {
   if (!data || typeof data !== 'object') return;
@@ -640,20 +758,27 @@ async function fetchFiltered() {
 
 function renderNav() {
   const nav = document.getElementById('nav-pane');
+  const t = tDict();
   nav.textContent = '';
 
   const allBtn = document.createElement('button');
   allBtn.type = 'button';
   allBtn.className = 'nav-item';
   allBtn.dataset.active = !state.projectId && !state.conversationId ? '1' : '0';
-  allBtn.innerHTML = '<span class="nav-lbl">全部标记</span><span class="badge">' + (state.totals.annotationCount || 0) + '</span>';
+  const allLbl = document.createElement('span');
+  allLbl.className = 'nav-lbl';
+  allLbl.textContent = t.allMarks;
+  const allCnt = document.createElement('span');
+  allCnt.className = 'badge';
+  allCnt.textContent = String(state.totals.annotationCount || 0);
+  allBtn.append(allLbl, allCnt);
   allBtn.onclick = () => { state.projectId = ''; state.conversationId = ''; fetchFiltered(); };
   nav.appendChild(allBtn);
 
   if (state.projects.length > 0) {
     const sec = document.createElement('div');
     sec.className = 'nav-sec';
-    sec.textContent = 'Projects & 会话';
+    sec.textContent = t.projectsSec;
     nav.appendChild(sec);
 
     for (const p of state.projects) {
@@ -695,21 +820,21 @@ function renderNav() {
 
 function renderStream() {
   const pane = document.getElementById('stream-pane');
+  const txt = tDict();
   pane.textContent = '';
 
   const t = state.totals;
-  document.getElementById('stats-text').textContent =
-    (t.annotationCount || 0) + ' 标记 · ' + (t.commentCount || 0) + ' 评论 · ' + (t.unresolvedCount || 0) + ' 待处理';
+  document.getElementById('stats-text').textContent = txt.stats(t.annotationCount || 0, t.commentCount || 0, t.unresolvedCount || 0);
   document.getElementById('btn-export').disabled = state.hits.length === 0;
   const attachBtn = document.getElementById('btn-attach');
   attachBtn.style.display = state.canUpdateContext ? 'inline-flex' : 'none';
   attachBtn.disabled = state.hits.length === 0;
-  attachBtn.textContent = '附加到消息 (' + state.hits.length + ')';
+  attachBtn.textContent = txt.attach(state.hits.length);
 
   if (state.hits.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.textContent = '当前筛选条件下暂无高亮或评论。在任意聊天正文中划选文字即可创建标记。';
+    empty.textContent = txt.empty;
     pane.appendChild(empty);
     return;
   }
@@ -734,7 +859,7 @@ function renderStream() {
     gt.textContent = grp.conversationTitle;
     const gm = document.createElement('span');
     gm.className = 'group-meta';
-    gm.textContent = grp.projectName + ' · ' + grp.items.length + ' 条';
+    gm.textContent = txt.groupMeta(grp.projectName, grp.items.length);
     gh.append(gt, gm);
     pane.appendChild(gh);
 
@@ -756,7 +881,7 @@ function renderStream() {
         for (const c of ann.comments) {
           const line = document.createElement('div');
           line.className = 'cmt';
-          line.textContent = (c.author === 'agent' ? 'Agent：' : '') + c.body;
+          line.textContent = (c.author === 'agent' ? txt.agentPrefix : '') + c.body;
           cmts.appendChild(line);
         }
         card.appendChild(cmts);
@@ -768,7 +893,7 @@ function renderStream() {
         const inp = document.createElement('input');
         inp.type = 'text';
         inp.className = 'reply-input';
-        inp.placeholder = '补充评论并回车保存…';
+        inp.placeholder = txt.replyPh;
         const save = async () => {
           const body = inp.value.trim();
           if (!body) return;
@@ -786,7 +911,7 @@ function renderStream() {
         const ok = document.createElement('button');
         ok.type = 'button';
         ok.className = 'mini-btn';
-        ok.textContent = '保存';
+        ok.textContent = txt.save;
         ok.onclick = save;
         row.append(inp, ok);
         card.appendChild(row);
@@ -797,7 +922,7 @@ function renderStream() {
       foot.className = 'card-foot';
       const meta = document.createElement('span');
       const codeTag = ann.anchor?.contextType === 'code' ? ' · ' + (ann.anchor.codeLang || 'code') : '';
-      meta.textContent = (COLOR_LABEL[ann.color] || '重点') + codeTag + (ann.resolved ? ' · 已解决' : '') + ' · ' + fmtTime(ann.createdAt);
+      meta.textContent = colorLabel(ann.color) + codeTag + (ann.resolved ? txt.doneTag : '') + ' · ' + fmtTime(ann.createdAt);
 
       const ops = document.createElement('div');
       ops.className = 'card-ops';
@@ -805,27 +930,27 @@ function renderStream() {
       const cmtBtn = document.createElement('button');
       cmtBtn.type = 'button';
       cmtBtn.className = 'mini-btn';
-      cmtBtn.textContent = '评论';
+      cmtBtn.textContent = txt.comment;
       cmtBtn.onclick = () => { state.replyingId = state.replyingId === ann.id ? '' : ann.id; renderStream(); };
 
       const cpBtn = document.createElement('button');
       cpBtn.type = 'button';
       cpBtn.className = 'mini-btn';
-      cpBtn.textContent = '复制';
+      cpBtn.textContent = txt.copy;
       cpBtn.onclick = async () => {
         const body = ann.anchor?.contextType === 'code'
           ? '```' + (ann.anchor.codeLang || '') + '\n' + ann.anchor.exact + '\n```'
           : ann.anchor?.exact || '';
         const cmtsText = (ann.comments || []).map((c) => '- ' + c.body).join('\n');
         await copyText(cmtsText ? body + '\n' + cmtsText : body);
-        showToast('已复制到剪贴板');
+        showToast(tDict().toastCopied);
       };
 
       const resBtn = document.createElement('button');
       resBtn.type = 'button';
       resBtn.className = 'mini-btn';
       resBtn.dataset.active = ann.resolved ? '1' : '0';
-      resBtn.textContent = ann.resolved ? '已解决' : '解决';
+      resBtn.textContent = ann.resolved ? txt.done : txt.markDone;
       resBtn.onclick = async () => {
         await app.callServerTool({
           name: 'annotator_app_mutate',
@@ -838,7 +963,7 @@ function renderStream() {
       delBtn.type = 'button';
       delBtn.className = 'mini-btn';
       delBtn.dataset.danger = '1';
-      delBtn.textContent = '删除';
+      delBtn.textContent = txt.del;
       delBtn.onclick = async () => {
         const res = await app.callServerTool({
           name: 'annotator_app_mutate',
@@ -846,7 +971,7 @@ function renderStream() {
         });
         const deleted = res?.structuredContent?.deleted || ann;
         await fetchFiltered();
-        showToast('已删除标记', async () => {
+        showToast(tDict().toastDeleted, async () => {
           await app.callServerTool({
             name: 'annotator_app_mutate',
             arguments: {
@@ -859,7 +984,7 @@ function renderStream() {
             },
           });
           await fetchFiltered();
-          showToast('已恢复标记');
+          showToast(tDict().toastRestored);
         });
       };
 
@@ -872,11 +997,18 @@ function renderStream() {
 }
 
 function render() {
+  applyStaticLabels();
   renderNav();
   renderStream();
 }
 
 // Wire filter controls
+document.getElementById('btn-lang').onclick = () => {
+  state.lang = state.lang === 'zh' ? 'en' : 'zh';
+  state.langManual = true;
+  render();
+};
+
 document.getElementById('kind-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-kind]');
   if (!b) return;
@@ -915,33 +1047,39 @@ document.getElementById('btn-export').onclick = async () => {
     },
   });
   const md = res?.structuredContent?.markdown || '';
-  if (!md) return showToast('当前筛选下无可导出的内容');
+  if (!md) return showToast(tDict().toastNoExport);
   await copyText(md);
-  showToast('已复制 Obsidian 格式 Markdown');
+  showToast(tDict().toastCopiedMd);
 };
 
 document.getElementById('btn-attach').onclick = async () => {
   if (!state.canUpdateContext || state.hits.length === 0) return;
+  const txt = tDict();
   const blocks = state.hits.slice(0, 12).map((h) => {
     const cmts = (h.comments || []).map((c) => '- ' + c.body).join('\n');
-    const txt = '[' + (COLOR_LABEL[h.color] || '重点') + ' · ' + h.conversationTitle + ']\n原文：' + (h.anchor?.exact || '') + (cmts ? '\n评论：\n' + cmts : '');
+    const cLabel = colorLabel(h.color);
+    const body = '[' + cLabel + ' · ' + h.conversationTitle + ']\n' + txt.ctxQuote + (h.anchor?.exact || '') + (cmts ? '\n' + txt.ctxComments + '\n' + cmts : '');
     return {
       type: 'text',
-      text: txt,
+      text: body,
       _meta: {
         'com.google.antigravity/ui': {
-          label: (COLOR_LABEL[h.color] || '重点') + '：' + (h.anchor?.exact || '').slice(0, 20),
-          group: { label: '对话标记 (' + Math.min(12, state.hits.length) + ')' },
+          label: cLabel + ': ' + (h.anchor?.exact || '').slice(0, 20),
+          group: { label: txt.ctxGroup(Math.min(12, state.hits.length)) },
         },
       },
     };
   });
   await app.updateModelContext({ content: blocks });
-  showToast('已附加 ' + blocks.length + ' 条标记到下条消息');
+  showToast(txt.toastAttached(blocks.length));
 };
 
 function applyHostCtx(ctx) {
   if (!ctx) return;
+  if (ctx.locale && !state.langManual) {
+    state.lang = detectDefaultLang(ctx.locale);
+    applyStaticLabels();
+  }
   if (ctx.theme) {
     applyDocTheme(ctx.theme);
     document.documentElement.setAttribute('data-theme', ctx.theme);

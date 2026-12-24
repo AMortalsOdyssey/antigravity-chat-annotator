@@ -141,6 +141,9 @@ function boot() {
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGHUP', () => shutdown('SIGHUP'));
+  if (process.platform === 'win32') {
+    process.on('SIGBREAK', () => shutdown('SIGBREAK'));
+  }
 
   const heartbeat = setInterval(() => {}, 60000);
   process.on('exit', () => {

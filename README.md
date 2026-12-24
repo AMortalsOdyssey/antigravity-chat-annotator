@@ -5,13 +5,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 22](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen.svg)](package.json)
 
-面向开发者、产品、运营与研究者的 Antigravity 聊天画布**零 DOM 侵入高亮、行内评论与跨项目总览工作台**（零运行时外部依赖，纯 Node.js ≥ 22 内置模块）。
+面向开发者、产品、运营与研究者的 Antigravity 聊天画布**零 DOM 侵入高亮、行内评论与跨项目总览工作台**（支持 **macOS / Windows / Linux**、内置 **中英文双语**、零运行时外部依赖，纯 Node.js ≥ 22 内置模块）。
 
-> Zero-DOM-mutation text highlighter, inline comment workbench, and cross-project overview hub for Antigravity chat — zero runtime dependencies, strict user-data isolation, and SHA-512 verified auto-updates.
+> Zero-DOM-mutation text highlighter, inline comment workbench, and cross-project overview hub for Antigravity chat — macOS / Windows / Linux compatible, built-in Chinese & English UI, zero runtime dependencies, strict user-data isolation, and SHA-512 verified auto-updates.
 
 ## 快速安装
 
-要求：**Node.js ≥ 22.0.0** 与已安装的 **Antigravity** 客户端。
+要求：**Node.js ≥ 22.0.0** 与已安装的 **Antigravity** 客户端（支持 macOS / Windows / Linux）。
 
 ```bash
 # 一键安装到 ~/.gemini/config/plugins/chat-annotator
@@ -36,7 +36,8 @@ npx antigravity-chat-annotator uninstall
 
 - **极简「点标高亮」默认模式 + 4 种笔刷（支持切换「划过即高亮」）**：默认「点标高亮」模式下日常双击、划选复制与原生引用零打扰，仅在选区右上角浮现 `26×26px`（`42×42px` 扩展热区）迷你标记钮，点一下即用默认颜色与笔刷高亮；支持在抽屉设置（`⚙`）或小窗下拉（`▾`）中一键切换「点标高亮 / 划过即高亮」及**背景色 / 柔和水彩笔 / 下划线 / 波浪线** 4 种笔刷，并支持横/纵向并排分屏多窗格同步高亮。
 - **放大悬停速删 & 原地撤回式 `×`**：悬停任意高亮（或刚点标高亮后）自动高亮强调并在右上角浮现 `26×26px`（`42×42px` 热区）圆形 `×` 删除钮，直接按 **`D` / `Backspace` / `Delete`** 或点击 `×` 一键删除（支持 6 秒撤销）。
-- **P0 当前会话零抖动抽屉（流式零阻塞）**：持久外框零刷新抖动；打开右侧「标记」抽屉默认直达当前会话，支持 `全部 / 有评论 / 仅高亮 / 待处理` + 4 色 + 即时搜索 + `⚙` 设置面板。
+- **P0 当前会话零抖动抽屉（流式零阻塞）**：持久外框零刷新抖动；打开右侧「标记」抽屉默认直达本会话，支持 `全部 / 有评论 / 仅高亮 / 未完成` + 4 色 + 即时搜索 + `⚙` 设置面板。
+- **内置中英文双语 & 跨平台快捷键提示**：抽屉 `⚙` 设置支持 `自动 / 中文 / EN` 实时切换且持久化，官方 MCP App 看板同步支持双语并自带顶栏一键切换；macOS 自动显示 `⌘/⌥`，Windows/Linux 自动显示 `Ctrl+/Alt+`。
 - **4 种通用矿物语义色**：`1` 琥珀（重点） · `2` 青苔（确认） · `3` 钴蓝（待查） · `4` 珊瑚（问题）。
 - **按 Project / 会话集中总览（双入口自由选择）**：
   - **抽屉范围切换 + `⤢` 居中宽屏总览（`Option + Shift + O`）**：支持 `当前会话 / 当前项目 / 全部项目` 与项目/会话二级筛选、按会话分组折叠、跨会话软跳回原会话并自动定位高亮，以及一键将历史标注以官方 Quote 胶囊拉进当前输入框。
@@ -62,7 +63,7 @@ npx antigravity-chat-annotator uninstall
 
 - **数据目录完全独立于插件安装目录**：`~/.gemini/config/chat-annotator-data/`（目录 `0700`、文件 `0600`），包含按会话原子 JSON、`index.json`、`settings.json` 与滚动 `.bak` 备份；重装插件、自动更新或 Antigravity 主程序升级均**不会丢失任何高亮、评论或偏好设置**。
 - **损坏自愈与跨进程并发安全**：守护进程与 MCP Server 共用原子文件锁（`O_EXCL` + 死锁自动回收）；写入走 `tmp` + `fsync` + `.bak` + 原子 `rename`；`index.json` 损坏自动从 `conversations/*.json` 全量重建；坏会话文件自动回滚 `.bak` 并隔离至 `corrupted/`。
-- **内置零依赖 npm 自动更新**：支持在抽屉 `⚙` 设置面板选择 `关闭` / `提醒更新`（默认）/ `自动更新`。仅信任 HTTPS 白名单域名，强制执行 Fail-closed **SHA-512 SRI** 校验、tar 路径穿越/符号链接拦截、临时区完整性预检与失败自动回滚。
+- **内置零依赖 npm 自动更新（默认开启）**：默认采用**自动更新（`auto`）**，可在抽屉 `⚙` 设置面板随时切换 `自动更新` / `提醒` / `关闭`。仅信任 HTTPS 白名单域名，强制执行 Fail-closed **SHA-512 SRI** 校验、tar 路径穿越/符号链接拦截、Windows 抗占用安全覆盖与失败自动回滚。
 - **严格隔离与隐私**：零运行时外部依赖，零 `innerHTML` / `eval` / `new Function`，仅注入 Antigravity 主窗口，不向任何外部服务器上传你的对话或标注内容。详情见 [SECURITY.md](SECURITY.md)。
 
 ## 本地开发与验证

@@ -233,6 +233,48 @@ function assertNoSymlinksRecursive(dir) {
   }
 }
 
+function copyFileWithRetrySync(src, dst) {
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      fs.copyFileSync(src, dst);
+      return;
+    } catch (err) {
+      if ((err?.code === 'EBUSY' || err?.code === 'EPERM' || err?.code === 'EACCES') && attempt < 4) {
+        const end = Date.now() + 25 * (attempt + 1);
+        while (Date.now() < end) {}
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function copyDirInPlaceSafe(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  const srcNames = new Set();
+  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    srcNames.add(ent.name);
+    const from = path.join(srcDir, ent.name);
+    const to = path.join(dstDir, ent.name);
+    const st = fs.lstatSync(from);
+    if (st.isSymbolicLink()) throw new Error(`symlink_not_allowed: ${ent.name}`);
+    if (st.isDirectory()) {
+      copyDirInPlaceSafe(from, to);
+    } else {
+      copyFileWithRetrySync(from, to);
+    }
+  }
+  // Prune stale files no longer in the new release (best-effort on Windows if briefly locked)
+  for (const ent of fs.readdirSync(dstDir, { withFileTypes: true })) {
+    if (!srcNames.has(ent.name)) {
+      try {
+        fs.rmSync(path.join(dstDir, ent.name), { recursive: true, force: true });
+      } catch {}
+    }
+  }
+}
+
 function copyTreeSafe(srcDir, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   for (const rel of MANAGED_PATHS) {
@@ -242,18 +284,20 @@ function copyTreeSafe(srcDir, destDir) {
     const st = fs.lstatSync(src);
     if (st.isSymbolicLink()) throw new Error(`symlink_not_allowed: ${rel}`);
     if (st.isDirectory()) {
-      fs.rmSync(dst, { recursive: true, force: true });
-      fs.cpSync(src, dst, { recursive: true, dereference: false });
+      copyDirInPlaceSafe(src, dst);
     } else {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(src, dst);
+      copyFileWithRetrySync(src, dst);
     }
   }
-  const mcpSh = path.join(destDir, 'bin', 'run-mcp.sh');
-  if (fs.existsSync(mcpSh)) {
-    try {
-      fs.chmodSync(mcpSh, 0o755);
-    } catch {}
+  if (process.platform !== 'win32') {
+    for (const relExec of ['bin/run-mcp.sh', 'bin/cli.mjs']) {
+      const fp = path.join(destDir, relExec);
+      if (fs.existsSync(fp)) {
+        try {
+          fs.chmodSync(fp, 0o755);
+        } catch {}
+      }
+    }
   }
 }
 
@@ -290,9 +334,10 @@ export async function applyVerifiedTarball(tarballBuffer, targetPluginDir, { exp
   const extractDir = path.join(workDir, 'extracted');
   const rollbackDir = path.join(workDir, 'rollback');
 
+  const tarBin = process.platform === 'win32' ? 'tar.exe' : 'tar';
   try {
     fs.writeFileSync(tgzPath, tarballBuffer, { mode: 0o600 });
-    const listing = await execFileAsync('tar', ['-tzf', tgzPath]);
+    const listing = await execFileAsync(tarBin, ['-tzf', tgzPath]);
     const entries = listing.split(/\r?\n/).filter(Boolean);
     if (entries.length === 0) throw new Error('empty_tarball');
     for (const entry of entries) {
@@ -302,7 +347,7 @@ export async function applyVerifiedTarball(tarballBuffer, targetPluginDir, { exp
     }
 
     fs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
-    await execFileAsync('tar', ['-xzf', tgzPath, '-C', extractDir]);
+    await execFileAsync(tarBin, ['-xzf', tgzPath, '-C', extractDir]);
 
     const stagePkgDir = fs.existsSync(path.join(extractDir, 'package', 'plugin.json'))
       ? path.join(extractDir, 'package')

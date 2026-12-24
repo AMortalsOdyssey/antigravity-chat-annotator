@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { buildClientBundle } from '../src/injector.mjs';
+import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = findChromeExecutable();
 const SCRATCH = process.env.CHAT_ANNOTATOR_SCREENSHOT_DIR || path.join(os.tmpdir(), 'chat-annotator-qa');
 
 function runChrome(args) {
@@ -19,7 +20,7 @@ function runChrome(args) {
 }
 
 test('split-pane horizontal acceptance: both left & right panes render marker, watercolor (per-pane clipPath), margin badges, and support independent highlight/edit/hover-delete', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const bundle = buildClientBundle();
   const htmlPath = path.join(SCRATCH, 'split-horizontal.html');
@@ -171,8 +172,8 @@ test('split-pane horizontal acceptance: both left & right panes render marker, w
 </html>`;
 
   fs.writeFileSync(htmlPath, html, 'utf8');
-  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', `--screenshot=${pngPath}`, `file://${htmlPath}`]);
+  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', `--screenshot=${pngPath}`, toFileUrl(htmlPath)]);
   const m = dump.stdout.match(/<title>SPLIT_H_OK:([^<]+)<\/title>/);
   assert.ok(m, 'Horizontal split-pane report missing');
   const r = JSON.parse(m[1]);
@@ -202,7 +203,7 @@ test('split-pane horizontal acceptance: both left & right panes render marker, w
 });
 
 test('split-pane vertical + dynamic mount + duplicate-same-conversation acceptance', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const bundle = buildClientBundle();
   const htmlPath = path.join(SCRATCH, 'split-vertical.html');
@@ -329,8 +330,8 @@ test('split-pane vertical + dynamic mount + duplicate-same-conversation acceptan
 </html>`;
 
   fs.writeFileSync(htmlPath, html, 'utf8');
-  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', `--screenshot=${pngPath}`, `file://${htmlPath}`]);
+  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4500', `--screenshot=${pngPath}`, toFileUrl(htmlPath)]);
   const m = dump.stdout.match(/<title>SPLIT_V_OK:([^<]+)<\/title>/);
   assert.ok(m, 'Vertical split-pane report missing');
   const r = JSON.parse(m[1]);

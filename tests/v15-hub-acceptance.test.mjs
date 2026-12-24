@@ -6,10 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { buildClientBundle } from '../src/injector.mjs';
+import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = findChromeExecutable();
 const SCRATCH = process.env.CHAT_ANNOTATOR_SCREENSHOT_DIR || path.join(os.tmpdir(), 'chat-annotator-qa');
 const HUB_HTML_PATH = path.resolve(__dirname, '..', 'src', 'mcp-app', 'hub.html');
 
@@ -26,7 +27,7 @@ function runChrome(args) {
 }
 
 test('v1.5.0 Plan A acceptance: Drawer current-conv P0, project/conv filters, Wide Hub, and cross-conv soft jump', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const bundle = buildClientBundle();
   const htmlPath = path.join(SCRATCH, 'v15-plan-a.html');
@@ -184,8 +185,8 @@ test('v1.5.0 Plan A acceptance: Drawer current-conv P0, project/conv filters, Wi
 
   // Case 1: Dark 1440px with Centered Wide Hub open
   fs.writeFileSync(htmlPath, makePage('dark', 'hub'), 'utf8');
-  const dumpHub = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngHub}`, `file://${htmlPath}`]);
+  const dumpHub = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngHub}`, toFileUrl(htmlPath)]);
   const m1 = dumpHub.stdout.match(/<title>PLANA_OK:([^<]+)<\/title>/);
   assert.ok(m1, 'Plan A Hub report missing');
   const r1 = JSON.parse(m1[1]);
@@ -201,8 +202,8 @@ test('v1.5.0 Plan A acceptance: Drawer current-conv P0, project/conv filters, Wi
 
   // Case 2: Light 1440px Drawer + Cross-Conversation Soft Jump!
   fs.writeFileSync(htmlPath, makePage('light', 'drawer'), 'utf8');
-  const dumpDr = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngDrawer}`, `file://${htmlPath}`]);
+  const dumpDr = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngDrawer}`, toFileUrl(htmlPath)]);
   const m2 = dumpDr.stdout.match(/<title>PLANA_OK:([^<]+)<\/title>/);
   assert.ok(m2, 'Plan A Drawer report missing');
   const r2 = JSON.parse(m2[1]);
@@ -212,7 +213,7 @@ test('v1.5.0 Plan A acceptance: Drawer current-conv P0, project/conv filters, Wi
 });
 
 test('v1.5.0 Plan B acceptance: Official MCP App hub.html real postMessage handshake across 1440px global & 440px aux_pane', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const hubHtml = fs.readFileSync(HUB_HTML_PATH, 'utf8');
   const hostPath = path.join(SCRATCH, 'v15-mcp-app-host.html');
@@ -321,8 +322,8 @@ test('v1.5.0 Plan B acceptance: Official MCP App hub.html real postMessage hands
 
   // Global view (1440x900, Dark, updateModelContext absent -> attach button cleanly hidden)
   fs.writeFileSync(hostPath, makeHost('dark', false), 'utf8');
-  const dumpG = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${hostPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngGlobal}`, `file://${hostPath}`]);
+  const dumpG = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(hostPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngGlobal}`, toFileUrl(hostPath)]);
   const mg = dumpG.stdout.match(/<title>MCPAPP_OK:([^<]+)<\/title>/);
   assert.ok(mg, 'Global MCP App report missing');
   const rg = JSON.parse(mg[1]);
@@ -334,8 +335,8 @@ test('v1.5.0 Plan B acceptance: Official MCP App hub.html real postMessage hands
 
   // Aux Pane view (true 440px iframe inside 1000x820 window, Light, updateModelContext supported -> attach button visible & works!)
   fs.writeFileSync(hostPath, makeHost('light', true, '440px'), 'utf8');
-  const dumpA = await runChrome(['--headless=new', '--no-sandbox', '--window-size=600,820', '--virtual-time-budget=3500', '--dump-dom', `file://${hostPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=600,820', '--virtual-time-budget=3500', `--screenshot=${pngAux}`, `file://${hostPath}`]);
+  const dumpA = await runChrome(['--headless=new', '--no-sandbox', '--window-size=600,820', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(hostPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=600,820', '--virtual-time-budget=3500', `--screenshot=${pngAux}`, toFileUrl(hostPath)]);
   const ma = dumpA.stdout.match(/<title>MCPAPP_OK:([^<]+)<\/title>/);
   assert.ok(ma, 'Aux Pane MCP App report missing');
   const ra = JSON.parse(ma[1]);

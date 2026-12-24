@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createAnnotationStore } from '../src/store.mjs';
+import { resolvePortFileCandidates } from '../src/cdp-client.mjs';
 import {
   compareSemver,
   isTrustedUpdateUrl,
@@ -33,31 +34,45 @@ test('store resilience: settings.json persistence, .bak recovery on corrupt conv
     // 1. Settings persist outside plugin folder (immune to port changes & upgrades)
     const initial = store.getSettings();
     assert.equal(initial._persisted, false);
+    assert.equal(initial.language, 'auto', 'default language must be auto');
     assert.equal(initial.autoHighlight, false, 'default mode must be non-intrusive Quick-Mark (autoHighlight=false)');
     assert.equal(initial.defaultStyle, 'marker');
-    assert.equal(initial.updateMode, 'notify');
+    assert.equal(initial.updateMode, 'auto', 'v2.0.0 default updateMode must be auto');
 
-    // Legacy v1.8 settings.json with unpicked autoHighlight=true migrates cleanly to false
+    // Legacy v1.8 settings.json with unpicked autoHighlight=true & updateMode=notify migrates cleanly to Quick-Mark + auto update
     fs.writeFileSync(
       path.join(dir, 'settings.json'),
-      JSON.stringify({ schemaVersion: 1, autoHighlight: true, defaultColor: 'amber', defaultStyle: 'marker' }),
+      JSON.stringify({ schemaVersion: 1, autoHighlight: true, defaultColor: 'amber', defaultStyle: 'marker', updateMode: 'notify' }),
       'utf8'
     );
-    assert.equal(store.getSettings().autoHighlight, false, 'legacy unpicked autoHighlight=true must migrate to Quick-Mark default');
+    const migrated = store.getSettings();
+    assert.equal(migrated.autoHighlight, false, 'legacy unpicked autoHighlight=true must migrate to Quick-Mark default');
+    assert.equal(migrated.updateMode, 'auto', 'legacy unpicked updateMode=notify must migrate to auto default');
 
-    const saved = store.saveSettings({ autoHighlight: true, autoModeUserPicked: true, defaultStyle: 'watercolor', defaultColor: 'sage', updateMode: 'auto', styleUserPicked: true });
+    const saved = store.saveSettings({
+      language: 'en',
+      autoHighlight: true,
+      autoModeUserPicked: true,
+      defaultStyle: 'watercolor',
+      defaultColor: 'sage',
+      updateMode: 'notify',
+      updateModeUserPicked: true,
+      styleUserPicked: true,
+    });
     assert.equal(saved._persisted, true);
+    assert.equal(saved.language, 'en');
     assert.equal(saved.autoHighlight, true, 'explicit user autoHighlight=true pick must be preserved');
     assert.equal(saved.defaultStyle, 'watercolor');
     assert.equal(saved.defaultColor, 'sage');
-    assert.equal(saved.updateMode, 'auto');
+    assert.equal(saved.updateMode, 'notify', 'explicit user updateMode=notify pick must be preserved');
 
     // Fresh store instance reads persisted settings cleanly
     const store2 = createAnnotationStore({ dataDir: dir });
     const reloaded = store2.getSettings();
     assert.equal(reloaded._persisted, true);
+    assert.equal(reloaded.language, 'en');
     assert.equal(reloaded.defaultStyle, 'watercolor');
-    assert.equal(reloaded.updateMode, 'auto');
+    assert.equal(reloaded.updateMode, 'notify');
 
     // 2. Create 2 annotations so primary + .bak both exist
     const cid = 'conv-resilience-01';
@@ -165,7 +180,8 @@ test('end-to-end npm tarball update + CLI install/uninstall strictly preserve us
     fs.writeFileSync(path.join(stageSrc, 'package.json'), JSON.stringify(nextPkg, null, 2));
 
     const tgzFile = path.join(work, 'chat-annotator-9.9.9.tgz');
-    execFileSync('tar', ['-czf', tgzFile, '-C', path.join(work, 'release-pkg'), 'package']);
+    const tarBin = process.platform === 'win32' ? 'tar.exe' : 'tar';
+    execFileSync(tarBin, ['-czf', tgzFile, '-C', path.join(work, 'release-pkg'), 'package']);
     const tgzBuf = fs.readFileSync(tgzFile);
     const sri = 'sha512-' + crypto.createHash('sha512').update(tgzBuf).digest('base64');
 
@@ -215,4 +231,18 @@ test('end-to-end npm tarball update + CLI install/uninstall strictly preserve us
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+test('Windows compatibility: mcp_config.json uses cross-platform node command and CDP discovers Roaming & Local AppData', () => {
+  const mcpCfg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'mcp_config.json'), 'utf8'));
+  assert.equal(mcpCfg.mcpServers['chat-annotator'].command, 'node', 'mcp_config.json must invoke node directly without /bin/bash');
+  assert.deepEqual(mcpCfg.mcpServers['chat-annotator'].args, ['${PLUGIN_ROOT}/src/mcp-server.mjs']);
+
+  const winCands = resolvePortFileCandidates('win32', {
+    APPDATA: 'C:\\RoamingMock',
+    LOCALAPPDATA: 'C:\\LocalMock',
+  });
+  assert.equal(winCands.length, 4);
+  assert.ok(winCands.some((p) => p.includes('RoamingMock') && p.endsWith('DevToolsActivePort')));
+  assert.ok(winCands.some((p) => p.includes('LocalMock') && p.endsWith('DevToolsActivePort')));
 });

@@ -3,16 +3,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export function resolvePortFileCandidates() {
-  if (process.env.CHAT_ANNOTATOR_PORT_FILE) {
-    return [path.resolve(process.env.CHAT_ANNOTATOR_PORT_FILE)];
+export function resolvePortFileCandidates(platform = process.platform, env = process.env) {
+  if (env.CHAT_ANNOTATOR_PORT_FILE) {
+    return [path.resolve(env.CHAT_ANNOTATOR_PORT_FILE)];
+  }
+  if (platform === 'win32') {
+    const roaming = env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    const local = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return [
+      path.join(roaming, 'Antigravity', 'DevToolsActivePort'),
+      path.join(roaming, 'Antigravity', 'User', 'DevToolsActivePort'),
+      path.join(local, 'Antigravity', 'DevToolsActivePort'),
+      path.join(local, 'Antigravity', 'User', 'DevToolsActivePort'),
+    ];
   }
   const appData =
-    process.platform === 'darwin'
+    platform === 'darwin'
       ? path.join(os.homedir(), 'Library', 'Application Support')
-      : process.platform === 'win32'
-        ? process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
-        : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+      : env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
   return [
     path.join(appData, 'Antigravity', 'DevToolsActivePort'),
     path.join(appData, 'Antigravity', 'User', 'DevToolsActivePort'),

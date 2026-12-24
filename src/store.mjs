@@ -10,6 +10,7 @@ export const SCHEMA_VERSION = 1;
 export const VALID_COLORS = Object.freeze(['amber', 'sage', 'cobalt', 'coral']);
 export const VALID_STYLES = Object.freeze(['watercolor', 'marker', 'underline', 'wavy']);
 export const VALID_UPDATE_MODES = Object.freeze(['off', 'notify', 'auto']);
+export const VALID_LANGUAGES = Object.freeze(['auto', 'zh', 'en']);
 export const COLOR_META = Object.freeze({
   amber: { id: 'amber', label: '重点', enLabel: 'Key' },
   sage: { id: 'sage', label: '确认', enLabel: 'Confirmed' },
@@ -19,6 +20,7 @@ export const COLOR_META = Object.freeze({
 
 export const DEFAULT_SETTINGS = Object.freeze({
   schemaVersion: SCHEMA_VERSION,
+  language: 'auto',
   autoHighlight: false,
   autoModeUserPicked: false,
   defaultColor: 'amber',
@@ -26,7 +28,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   styleUserPicked: false,
   syncNativeQuote: false,
   quoteSyncUserPicked: false,
-  updateMode: 'notify',
+  updateMode: 'auto',
+  updateModeUserPicked: false,
 });
 
 const MAX_EXACT_LEN = 4000;
@@ -175,7 +178,24 @@ export function writeJsonAtomicSync(filePath, obj, { keepBackup = true } = {}) {
       } catch {}
     }
 
-    fs.renameSync(tmpPath, filePath);
+    // Windows-safe atomic rename retry (transient EPERM/EBUSY/EACCES when AV or sibling process reads target)
+    let renamed = false;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        fs.renameSync(tmpPath, filePath);
+        renamed = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EACCES') {
+          sleepSyncMs(15 * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!renamed) throw lastErr || new Error('atomic_rename_failed');
   } catch (err) {
     if (fd !== null) {
       try {
@@ -471,6 +491,10 @@ export function createAnnotationStore({ dataDir = null } = {}) {
   function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     const out = { ...DEFAULT_SETTINGS, ...(base && typeof base === 'object' ? base : {}) };
     if (!raw || typeof raw !== 'object') return out;
+    if (raw.language !== undefined) {
+      const lang = String(raw.language || '').trim().toLowerCase();
+      if (VALID_LANGUAGES.includes(lang)) out.language = lang;
+    }
     if (typeof raw.autoModeUserPicked === 'boolean') out.autoModeUserPicked = raw.autoModeUserPicked;
     if (typeof raw.autoHighlight === 'boolean') {
       // One-time v1.9.0 migration: older unpicked autoHighlight=true shifts cleanly to default quick-mark mode (false);
@@ -491,7 +515,17 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     if (typeof raw.styleUserPicked === 'boolean') out.styleUserPicked = raw.styleUserPicked;
     if (typeof raw.syncNativeQuote === 'boolean') out.syncNativeQuote = raw.syncNativeQuote;
     if (typeof raw.quoteSyncUserPicked === 'boolean') out.quoteSyncUserPicked = raw.quoteSyncUserPicked;
-    if (raw.updateMode !== undefined) out.updateMode = normalizeUpdateMode(raw.updateMode, out.updateMode);
+    if (typeof raw.updateModeUserPicked === 'boolean') out.updateModeUserPicked = raw.updateModeUserPicked;
+    if (raw.updateMode !== undefined) {
+      const nextUpd = normalizeUpdateMode(raw.updateMode, out.updateMode);
+      // One-time v2.0.0 migration: legacy unpicked 'notify' upgrades cleanly to default 'auto';
+      // explicit user picks (updateModeUserPicked=true) or explicit 'off' are strictly preserved!
+      if (raw.updateModeUserPicked === true || out.updateModeUserPicked === true || nextUpd === 'off' || nextUpd === 'auto') {
+        out.updateMode = nextUpd;
+      } else {
+        out.updateMode = 'auto';
+      }
+    }
     out.schemaVersion = SCHEMA_VERSION;
     return out;
   }

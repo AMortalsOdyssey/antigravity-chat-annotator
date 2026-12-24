@@ -1,7 +1,6 @@
-// Chat Annotator Browser Runtime v1.7.0
-// Calm Background Default + Refined Soft Watercolor / Underline / Wavy Brushes
-// + Hover Emphasis + Tiny Top-Right Quick-Delete (×) + D/Backspace Instant Delete
-// + Zero-Jitter Persistent Drawer & Wide Hub + Pure Native Quote Pill Reuse & Jump Fix.
+// Chat Annotator Browser Runtime v2.0.0
+// Zero-DOM-mutation Highlighter + Quick-Mark Default + Multi-Pane Split View
+// + Bilingual i18n (zh/en) + Cross-Platform macOS/Windows Shortcuts + Auto-Update.
 (function (root) {
   'use strict';
   const G = root || (typeof window !== 'undefined' ? window : globalThis);
@@ -18,21 +17,350 @@
   const PAINT_LAYER_ID = 'ag-chat-annotator-paint-layer';
   const BINDING_NAME = BOOT.bindingName || '__agChatAnnotatorRpc';
 
-  const COLORS = [
-    { id: 'amber', label: '重点', key: '1' },
-    { id: 'sage', label: '确认', key: '2' },
-    { id: 'cobalt', label: '待查', key: '3' },
-    { id: 'coral', label: '问题', key: '4' },
-  ];
-  const COLOR_LABEL = { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题' };
+  const IS_MAC = /mac|iphone|ipad|ipod/i.test(
+    String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || '')
+  );
+  const K_MOD = IS_MAC ? '⌘' : 'Ctrl+';
+  const K_SMOD = IS_MAC ? '⇧⌘' : 'Shift+Ctrl+';
+  const K_ALTS = IS_MAC ? '⌥⇧' : 'Alt+Shift+';
+  const K_QUOTE = IS_MAC ? '⌘L' : 'Ctrl+L';
 
-  const BRUSH_STYLES = [
-    { id: 'marker', label: '背景色', sample: '柔和均匀荧光底色（默认）' },
-    { id: 'watercolor', label: '水彩笔', sample: '轻透低对比水彩淡洗' },
-    { id: 'underline', label: '下划线', sample: '干脆彩色钢笔划线' },
-    { id: 'wavy', label: '波浪线', sample: '文档审阅波浪批注' },
+  const COLORS = [
+    { id: 'amber', key: '1' },
+    { id: 'sage', key: '2' },
+    { id: 'cobalt', key: '3' },
+    { id: 'coral', key: '4' },
   ];
-  const BRUSH_LABEL = { marker: '背景色', watercolor: '水彩笔', underline: '下划线', wavy: '波浪线' };
+  const BRUSH_STYLES = [{ id: 'marker' }, { id: 'watercolor' }, { id: 'underline' }, { id: 'wavy' }];
+
+  const I18N = {
+    zh: {
+      colors: { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题' },
+      brushes: { marker: '背景色', watercolor: '水彩笔', underline: '下划线', wavy: '波浪线' },
+      sampleText: '示例文字',
+      fabLabel: '标记',
+      fabTitle: `打开标记抽屉 (${K_ALTS}M)`,
+      quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
+      quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~4 选色 · C 评论`,
+      quickDelAria: '删除标记',
+      quickDelTitle: '删除标记（D / Backspace）',
+      hoverHead: (c, n) => `${c} · ${n} 条评论`,
+      hoverHint: '点击编辑 · D 删除',
+      badgeTitle: (n) => `${n} 条评论 · 点击查看`,
+      undo: '撤销',
+      agentPrefix: 'Agent：',
+      // Popover & Brush dropdown
+      popNewAria: '添加评论',
+      popEditAria: '标记与评论',
+      popNewPh: '写下评论或修改意见…',
+      popReplyPh: '补充一条评论…',
+      popAddFirstPh: '给这条高亮加评论…',
+      popHintNew: `${K_MOD}↵ 保存 · ${K_SMOD}↵ 引用`,
+      popHintReply: `${K_MOD}↵ 添加`,
+      btnSave: '保存',
+      btnSaveQuote: '保存并引用',
+      btnSaveQuoteTitle: '保存并用官方 Quote 胶囊填入输入框',
+      btnAdd: '添加',
+      btnEdit: '编辑',
+      btnDelete: '删除',
+      btnCancel: '取消',
+      colorTip: (c) => `切换颜色：${c}`,
+      brushTip: '切换当前或默认笔刷',
+      brushSecCurrent: '当前标记',
+      brushSecDefault: '默认笔刷',
+      brushInstantToggle: '划过即高亮',
+      markDone: '标为已完成（不再待办）',
+      reopen: '取消完成',
+      doneTag: '已完成',
+      quoteToAgent: '用 Quote 胶囊发给 Agent',
+      quoteToCurrent: '用 Quote 引用到当前输入框',
+      copyText: '复制原文',
+      deleteUndoable: '删除标记（可撤销）',
+      close: '关闭',
+      closeEsc: '关闭 (Esc)',
+      // Drawer
+      drawerAria: '对话标记抽屉',
+      drawerBack: '返回标记列表',
+      drawerSettingsTitle: '设置',
+      drawerTitleSettings: '标记设置',
+      drawerExpandTitle: `宽屏总览 (${K_ALTS}O)`,
+      drawerTitleConv: (n) => `本会话标记 (${n})`,
+      drawerTitleProject: (n) => `本项目标记 (${n})`,
+      drawerTitleAll: (n) => `全部标记 (${n})`,
+      scopeAria: '查看范围',
+      scopeConv: '本会话',
+      scopeProject: '本项目',
+      scopeAll: '全部',
+      scopeProjectTip: (name) => `当前项目：${name}`,
+      projFilterAria: '筛选项目',
+      convFilterAria: '筛选会话',
+      allProjectsOpt: (n) => `全部项目 (${n})`,
+      allConvsOpt: (n) => `全部会话 (${n})`,
+      subbarClick: (b) => `点标 · ${b}`,
+      subbarInstant: (b) => `划过 · ${b}`,
+      penPillTitle: '打开设置调整划词方式、颜色与笔刷',
+      clearDoneBtn: (n) => `清空已完成 (${n})`,
+      clearDoneTitle: '清空本会话已完成标记（可撤销）',
+      tabAll: '全部',
+      tabComments: '有评论',
+      tabHighlights: '仅高亮',
+      tabOpen: '未完成',
+      tabOpenN: (n) => `未完成 ${n}`,
+      chipAll: '全部',
+      chipAllShort: '全部色',
+      searchConvPh: '搜本会话高亮或评论…',
+      searchGlobalPh: '搜索高亮原文或评论…',
+      emptyScoped: '当前筛选下暂无标记。',
+      emptySearch: '没有匹配的标记。',
+      emptyClickMode: (b) => `划选文字后点右上角标记钮，即可用「${b}」高亮（1~4 选色，C 评论）。\n日常双击与复制不受打扰。`,
+      emptyInstantMode: (b) => `拖选正文松手即用「${b}」自动高亮。\n点击高亮可改色、换笔刷或写评论。`,
+      btnQuoteBatch: (n) => `引用给 Agent (${n})`,
+      batchBtnTitle: '用官方原生 Quote 胶囊将列表标记与评论填入输入框',
+      btnCopyMd: '复制 MD',
+      btnExportMd: '导出 MD',
+      btnExportMdN: (n) => `导出 MD (${n})`,
+      jumpToText: '定位原文',
+      commentBtn: '写评论',
+      jumpToSource: '跳去原会话',
+      groupNow: '当前 · ',
+      groupCount: (n) => `${n} 条`,
+      unassignedProject: '未归属项目',
+      // Settings
+      setModeLabel: '划词方式',
+      setModeDescClick: '点标高亮：划选或双击只显示右上角标记钮，复制零干扰。',
+      setModeDescInstant: '划过即高亮：拖选松手直接高亮（双击选词仍防误标）。',
+      modeClick: '点标高亮',
+      modeInstant: '划过即高亮',
+      setColorLabel: '默认颜色',
+      setBrushLabel: '默认笔刷',
+      applyAllBtn: (b) => `本会话全部设为「${b}」`,
+      setQuoteLabel: `原生 Quote ${K_QUOTE} 留痕`,
+      setQuoteDesc: `点官方 Quote ${K_QUOTE} 时同步高亮原文，默认关闭`,
+      setLangLabel: '界面语言',
+      langAuto: '自动',
+      langZh: '中文',
+      langEn: 'EN',
+      setUpdLabel: '版本与自动更新',
+      updDescDefault: '默认自动更新；标注与设置独立持久化，升级不丢数据。',
+      updDescAvailable: (v) => `发现新版 v${v}（SHA-512 校验），升级不丢数据。`,
+      updAuto: '自动更新',
+      updNotify: '提醒',
+      updOff: '关闭',
+      updCheck: '检查更新',
+      updNow: (v) => `立即更新至 v${v}`,
+      updBusy: '处理中…',
+      updUpToDate: (v) => `已是最新版 (v${v})`,
+      updFound: (v) => `发现新版本 v${v}`,
+      updApplied: (v) => `已更新至 v${v}，即将自动重载`,
+      updNoAction: '暂无需更新',
+      updUnpublished: '本地开发版（发布至 npm 后启用在线更新）',
+      updPreviewMode: '本地预览模式不支持在线更新',
+      updFailed: (e) => `更新失败：${e}`,
+      // Hub
+      hubTitle: '标记总览',
+      hubNavAria: '项目与会话筛选',
+      hubStats: (a, c, u) => `${a} 标记 · ${c} 评论 · ${u} 未完成`,
+      hubAll: '全部标记',
+      hubNowTag: '当前',
+      hubCurrentConv: '当前会话',
+      hubProjectsSec: '项目与会话',
+      // Toasts
+      toastMarked: (b, c) => `${b}已标记（${c}）· 点 × 或按 D 速删`,
+      toastMarkedCmt: (c) => `已添加高亮与评论（${c}）`,
+      toastMarkedSimple: (c) => `已高亮（${c}）`,
+      toastSaveFail: (e) => `保存失败：${e}`,
+      toastDeleted: '已删除标记',
+      toastRestored: '已恢复标记',
+      toastCleared: (n) => `已清空 ${n} 条已完成标记`,
+      toastRestoredN: (n) => `已恢复 ${n} 条标记`,
+      toastNoSwitch: '当前会话暂无可切换的标记',
+      toastAppliedAll: (b) => `已将本会话全部标记设为「${b}」`,
+      toastBrushDefault: (b) => `默认笔刷已设为「${b}」`,
+      toastModeInstant: '已切为「划过即高亮」模式',
+      toastModeClick: '已切为「点标高亮」模式',
+      toastCopiedQuote: '已复制高亮原文',
+      toastCopiedMd: '已复制 Markdown 笔记',
+      toastCopiedClip: '未找到输入框，已复制到剪贴板',
+      toastNothingSend: '当前没有可引用的标记',
+      toastNothingExport: '当前没有可导出的标记',
+      toastQuoteSaved: '已保存并插入官方 Quote 胶囊',
+      toastQuoteInserted: '已插入官方 Quote 胶囊',
+      toastPlainSaved: '已保存并填入输入框',
+      toastPlainInserted: '已填入输入框，按 Enter 发送',
+      toastQuoteBatch: (n) => `已插入 ${n} 条 Quote 胶囊与评论`,
+      toastPlainBatch: '已打包填入输入框',
+      toastNotVisible: '该原文当前未展开或不在视口中',
+      toastOpenSidebar: (title) => `请从左侧栏打开「${title}」，打开后将自动定位`,
+    },
+    en: {
+      colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue' },
+      brushes: { marker: 'Marker', watercolor: 'Watercolor', underline: 'Underline', wavy: 'Wavy' },
+      sampleText: 'Sample',
+      fabLabel: 'Notes',
+      fabTitle: `Toggle notes drawer (${K_ALTS}M)`,
+      quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
+      quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-4 color · C comment`,
+      quickDelAria: 'Delete highlight',
+      quickDelTitle: 'Delete highlight (D / Backspace)',
+      hoverHead: (c, n) => `${c} · ${n} ${n === 1 ? 'note' : 'notes'}`,
+      hoverHint: 'Click edit · D delete',
+      badgeTitle: (n) => `${n} ${n === 1 ? 'note' : 'notes'} · Click to view`,
+      undo: 'Undo',
+      agentPrefix: 'Agent: ',
+      popNewAria: 'Add comment',
+      popEditAria: 'Highlight & comments',
+      popNewPh: 'Add a note or feedback…',
+      popReplyPh: 'Add a reply…',
+      popAddFirstPh: 'Add a note to this highlight…',
+      popHintNew: `${K_MOD}↵ Save · ${K_SMOD}↵ Quote`,
+      popHintReply: `${K_MOD}↵ Add`,
+      btnSave: 'Save',
+      btnSaveQuote: 'Save & Quote',
+      btnSaveQuoteTitle: 'Save and insert native Quote pill into composer',
+      btnAdd: 'Add',
+      btnEdit: 'Edit',
+      btnDelete: 'Delete',
+      btnCancel: 'Cancel',
+      colorTip: (c) => `Color: ${c}`,
+      brushTip: 'Switch current or default brush',
+      brushSecCurrent: 'This highlight',
+      brushSecDefault: 'Default brush',
+      brushInstantToggle: 'Instant highlight',
+      markDone: 'Mark as done',
+      reopen: 'Reopen',
+      doneTag: 'Done',
+      quoteToAgent: 'Quote to Agent',
+      quoteToCurrent: 'Quote into current input',
+      copyText: 'Copy text',
+      deleteUndoable: 'Delete (undoable)',
+      close: 'Close',
+      closeEsc: 'Close (Esc)',
+      drawerAria: 'Chat annotations drawer',
+      drawerBack: 'Back to list',
+      drawerSettingsTitle: 'Settings',
+      drawerTitleSettings: 'Settings',
+      drawerExpandTitle: `Wide overview (${K_ALTS}O)`,
+      drawerTitleConv: (n) => `This Chat (${n})`,
+      drawerTitleProject: (n) => `This Project (${n})`,
+      drawerTitleAll: (n) => `All Notes (${n})`,
+      scopeAria: 'Scope',
+      scopeConv: 'Chat',
+      scopeProject: 'Project',
+      scopeAll: 'All',
+      scopeProjectTip: (name) => `Project: ${name}`,
+      projFilterAria: 'Filter by project',
+      convFilterAria: 'Filter by chat',
+      allProjectsOpt: (n) => `All projects (${n})`,
+      allConvsOpt: (n) => `All chats (${n})`,
+      subbarClick: (b) => `Click · ${b}`,
+      subbarInstant: (b) => `Instant · ${b}`,
+      penPillTitle: 'Open settings for mode, color & brush',
+      clearDoneBtn: (n) => `Clear done (${n})`,
+      clearDoneTitle: 'Clear completed highlights in this chat (undoable)',
+      tabAll: 'All',
+      tabComments: 'Notes',
+      tabHighlights: 'Marks',
+      tabOpen: 'Open',
+      tabOpenN: (n) => `Open ${n}`,
+      chipAll: 'All',
+      chipAllShort: 'All',
+      searchConvPh: 'Filter this chat…',
+      searchGlobalPh: 'Search highlights or notes…',
+      emptyScoped: 'No highlights in this view.',
+      emptySearch: 'No matching highlights.',
+      emptyClickMode: (b) => `Select text and click the top-right badge to mark with ${b} (1-4 color, C note).\nCopying and double-clicking stay untouched.`,
+      emptyInstantMode: (b) => `Drag across text to highlight immediately with ${b}.\nClick any highlight to edit or comment.`,
+      btnQuoteBatch: (n) => `Quote (${n})`,
+      batchBtnTitle: 'Insert visible highlights & notes as native Quote pills',
+      btnCopyMd: 'Copy MD',
+      btnExportMd: 'Export MD',
+      btnExportMdN: (n) => `Export MD (${n})`,
+      jumpToText: 'Jump to text',
+      commentBtn: 'Comment',
+      jumpToSource: 'Jump to source chat',
+      groupNow: 'Now · ',
+      groupCount: (n) => `${n}`,
+      unassignedProject: 'Unassigned',
+      setModeLabel: 'Selection Mode',
+      setModeDescClick: 'Click Badge: shows a top-right mark button; copying never triggers highlights.',
+      setModeDescInstant: 'Instant: dragging highlights immediately (double-click stays safe).',
+      modeClick: 'Click Badge',
+      modeInstant: 'Instant',
+      setColorLabel: 'Default Color',
+      setBrushLabel: 'Default Brush',
+      applyAllBtn: (b) => `Apply ${b} to all in this chat`,
+      setQuoteLabel: `Sync Native Quote ${K_QUOTE}`,
+      setQuoteDesc: `Also highlight text when using Quote ${K_QUOTE} (off by default)`,
+      setLangLabel: 'Language',
+      langAuto: 'Auto',
+      langZh: '中文',
+      langEn: 'EN',
+      setUpdLabel: 'Version & Auto-Update',
+      updDescDefault: 'Auto-updates by default; data stays isolated outside the plugin folder.',
+      updDescAvailable: (v) => `Update v${v} ready (SHA-512 verified); data stays intact.`,
+      updAuto: 'Auto',
+      updNotify: 'Notify',
+      updOff: 'Off',
+      updCheck: 'Check for updates',
+      updNow: (v) => `Update to v${v}`,
+      updBusy: 'Working…',
+      updUpToDate: (v) => `Up to date (v${v})`,
+      updFound: (v) => `Update v${v} available`,
+      updApplied: (v) => `Updated to v${v}; reloading automatically`,
+      updNoAction: 'Already up to date',
+      updUnpublished: 'Local dev build (online updates activate after npm publish)',
+      updPreviewMode: 'Online updates are unavailable in local preview mode',
+      updFailed: (e) => `Update failed: ${e}`,
+      hubTitle: 'Annotations Hub',
+      hubNavAria: 'Filter by project and chat',
+      hubStats: (a, c, u) => `${a} marks · ${c} notes · ${u} open`,
+      hubAll: 'All Notes',
+      hubNowTag: 'Now',
+      hubCurrentConv: 'Current Chat',
+      hubProjectsSec: 'Projects & Chats',
+      toastMarked: (b, c) => `Marked (${c} · ${b}) — click × or press D to undo`,
+      toastMarkedCmt: (c) => `Added highlight & note (${c})`,
+      toastMarkedSimple: (c) => `Highlighted (${c})`,
+      toastSaveFail: (e) => `Save failed: ${e}`,
+      toastDeleted: 'Highlight deleted',
+      toastRestored: 'Highlight restored',
+      toastCleared: (n) => `Cleared ${n} completed highlights`,
+      toastRestoredN: (n) => `Restored ${n} highlights`,
+      toastNoSwitch: 'No highlights to update in this chat',
+      toastAppliedAll: (b) => `Updated all highlights in this chat to ${b}`,
+      toastBrushDefault: (b) => `Default brush set to ${b}`,
+      toastModeInstant: 'Switched to Instant Highlight mode',
+      toastModeClick: 'Switched to Click Badge mode',
+      toastCopiedQuote: 'Copied highlighted text',
+      toastCopiedMd: 'Copied Markdown notes',
+      toastCopiedClip: 'Composer not found; copied to clipboard',
+      toastNothingSend: 'No highlights to quote',
+      toastNothingExport: 'No highlights to export',
+      toastQuoteSaved: 'Saved & inserted native Quote pill',
+      toastQuoteInserted: 'Inserted native Quote pill',
+      toastPlainSaved: 'Saved & pasted into composer',
+      toastPlainInserted: 'Pasted into composer — press Enter to send',
+      toastQuoteBatch: (n) => `Inserted ${n} Quote pills`,
+      toastPlainBatch: 'Pasted batch feedback into composer',
+      toastNotVisible: 'Source text is not currently visible in view',
+      toastOpenSidebar: (title) => `Open "${title}" from the sidebar to jump there`,
+    },
+  };
+
+  function resolveLang(pref) {
+    if (pref === 'zh' || pref === 'en') return pref;
+    const docLang = String(doc.documentElement?.lang || '').trim();
+    if (/^zh\b/i.test(docLang)) return 'zh';
+    // Antigravity Electron keeps <html lang="en"> even on zh-CN systems, so prioritize navigator.language next
+    const navLang = String(win.navigator?.language || '').trim();
+    if (/^zh\b/i.test(navLang)) return 'zh';
+    if (/^en\b/i.test(navLang)) return 'en';
+    if (/^en\b/i.test(docLang)) return 'en';
+    return 'en';
+  }
+
+  const COLOR_LABEL = I18N.zh.colors;
+  const BRUSH_LABEL = I18N.zh.brushes;
 
   // Soft, reading-friendly pastel watercolor ink (low edge-to-center contrast, zero harsh blobs!)
   const WATERCOLOR_INK = {
@@ -187,6 +515,7 @@
 
   function loadSettings() {
     const defaults = {
+      language: 'auto',
       autoHighlight: false,
       autoModeUserPicked: false,
       defaultColor: 'amber',
@@ -194,13 +523,17 @@
       styleUserPicked: false,
       syncNativeQuote: false,
       quoteSyncUserPicked: false,
-      updateMode: 'notify',
+      updateMode: 'auto',
+      updateModeUserPicked: false,
     };
     try {
       const raw = win.localStorage?.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
+          if (parsed.language === 'auto' || parsed.language === 'zh' || parsed.language === 'en') {
+            defaults.language = parsed.language;
+          }
           // Migrate unpicked v1.6–v1.8 autoHighlight=true default cleanly to non-intrusive Quick-Mark mode (false);
           // preserve explicit user mode toggles (autoModeUserPicked=true)!
           if (parsed.autoModeUserPicked === true && typeof parsed.autoHighlight === 'boolean') {
@@ -223,7 +556,11 @@
             defaults.syncNativeQuote = parsed.syncNativeQuote;
             defaults.quoteSyncUserPicked = true;
           }
-          if (parsed.updateMode === 'off' || parsed.updateMode === 'notify' || parsed.updateMode === 'auto') {
+          // Migrate unpicked legacy 'notify' smoothly to default 'auto'; preserve explicit user picks!
+          if (parsed.updateModeUserPicked === true && (parsed.updateMode === 'off' || parsed.updateMode === 'notify' || parsed.updateMode === 'auto')) {
+            defaults.updateMode = parsed.updateMode;
+            defaults.updateModeUserPicked = true;
+          } else if (parsed.updateMode === 'off' || parsed.updateMode === 'auto') {
             defaults.updateMode = parsed.updateMode;
           }
         }
@@ -926,10 +1263,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '1.9.0', latestVersion: BOOT.version || '1.9.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.0.0', latestVersion: BOOT.version || '2.0.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, currentVersion: BOOT.version || '1.9.0', message: '本地预览模式不支持在线更新' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.0.0' };
         }
         if (action === 'list') {
           const c = db[params.conversationId] || {
@@ -1233,8 +1570,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '1.9.0',
-      latestVersion: BOOT.version || '1.9.0',
+      currentVersion: BOOT.version || '2.0.0',
+      latestVersion: BOOT.version || '2.0.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -1324,6 +1661,24 @@
       return changed;
     }
 
+    function langCode() {
+      return resolveLang(settings.language);
+    }
+
+    function tr() {
+      return I18N[langCode()] || I18N.zh;
+    }
+
+    function colorLabel(cid) {
+      const dict = tr().colors;
+      return dict[cid] || dict.amber;
+    }
+
+    function brushLabel(sid) {
+      const dict = tr().brushes;
+      return dict[sid] || dict.marker;
+    }
+
     function setCachedStyle(annId, st) {
       if (!annId || !BRUSH_LABEL[st]) return;
       styleCache[annId] = st;
@@ -1346,6 +1701,9 @@
       if (patch && typeof patch.syncNativeQuote === 'boolean') {
         patch = { ...patch, quoteSyncUserPicked: true };
       }
+      if (patch && (patch.updateMode === 'off' || patch.updateMode === 'notify' || patch.updateMode === 'auto')) {
+        patch = { ...patch, updateModeUserPicked: true };
+      }
       Object.assign(settings, patch);
       saveSettings(settings);
       // Persist to disk (~/.gemini/config/chat-annotator-data/settings.json) so settings survive host upgrades & port changes!
@@ -1363,7 +1721,7 @@
         if (!remote || typeof remote !== 'object') return;
         if (remote._persisted) {
           let changed = false;
-          for (const key of ['autoHighlight', 'autoModeUserPicked', 'defaultColor', 'defaultStyle', 'styleUserPicked', 'syncNativeQuote', 'quoteSyncUserPicked', 'updateMode']) {
+          for (const key of ['language', 'autoHighlight', 'autoModeUserPicked', 'defaultColor', 'defaultStyle', 'styleUserPicked', 'syncNativeQuote', 'quoteSyncUserPicked', 'updateMode', 'updateModeUserPicked']) {
             if (remote[key] !== undefined && remote[key] !== settings[key]) {
               settings[key] = remote[key];
               changed = true;
@@ -1434,7 +1792,7 @@
       const box = el('div', { class: 'ag-ann-toast ag-ann-glass', role: 'status' });
       box.appendChild(el('span', null, message));
       if (hasUndo) {
-        const undoBtn = el('button', { type: 'button', class: 'ag-ann-toast-undo' }, opts.undoLabel || '撤销');
+        const undoBtn = el('button', { type: 'button', class: 'ag-ann-toast-undo' }, opts.undoLabel || tr().undo);
         undoBtn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           if (toastTimer) clearTimeout(toastTimer);
@@ -1924,8 +2282,8 @@
           quickDelEl = el('button', {
             type: 'button',
             class: 'ag-ann-quick-del',
-            'aria-label': '快速删除高亮',
-            title: '删除此标记（快捷键 D / Backspace）',
+            'aria-label': tr().quickDelAria,
+            title: tr().quickDelTitle,
           });
           quickDelEl.appendChild(svgIcon('close', 12));
           quickDelEl.addEventListener('mouseenter', () => {
@@ -1994,14 +2352,15 @@
       closeHoverTip();
       hoverTargetId = ann.id;
 
+      const L = tr();
       const tip = el('div', { class: 'ag-ann-hover-tip ag-ann-glass', role: 'tooltip' });
       const head = el('div', { class: 'ag-ann-hover-head' });
-      head.appendChild(el('span', null, `${COLOR_LABEL[ann.color] || '重点'} · ${ann.comments.length} 条评论`));
-      head.appendChild(el('span', null, '点击编辑 · D 删除'));
+      head.appendChild(el('span', null, L.hoverHead(colorLabel(ann.color), ann.comments.length)));
+      head.appendChild(el('span', null, L.hoverHint));
       tip.appendChild(head);
 
       const latest = ann.comments[ann.comments.length - 1];
-      const prefix = latest.author === 'agent' ? 'Agent：' : '';
+      const prefix = latest.author === 'agent' ? L.agentPrefix : '';
       tip.appendChild(el('div', { class: 'ag-ann-hover-body' }, `${prefix}${latest.body}`));
 
       portalEl.appendChild(tip);
@@ -2059,7 +2418,7 @@
             type: 'button',
             class: 'ag-ann-margin-badge',
             'data-resolved': ann.resolved ? '1' : '0',
-            title: `${ann.comments.length} 条评论 · 点击查看`,
+            title: tr().badgeTitle(ann.comments.length),
           });
           badge.style.top = `${y}px`;
           badge.style.right = `${badgeRight}px`;
@@ -2103,11 +2462,12 @@
 
     function renderFab() {
       if (!portalEl) return;
+      const L = tr();
       if (!fabEl || !fabSlots) {
         fabEl = el('button', {
           type: 'button',
           class: 'ag-ann-fab ag-ann-glass',
-          title: '查看对话标记与设置 (Alt+Shift+M)',
+          title: L.fabTitle,
         });
         fabEl.addEventListener('mousedown', (ev) => ev.stopPropagation());
         fabEl.addEventListener('pointerdown', (ev) => ev.stopPropagation());
@@ -2117,16 +2477,18 @@
         });
         const dot = el('span', { class: 'ag-ann-margin-dot', 'data-color': settings.defaultColor });
         const icon = svgIcon('bookmark', 13);
-        const label = el('span', null, '标记');
+        const label = el('span', null, L.fabLabel);
         const count = el('span', { class: 'ag-ann-fab-count' }, '');
         fabEl.append(dot, icon, label, count);
         portalEl.appendChild(fabEl);
-        fabSlots = { dot, icon, count };
+        fabSlots = { dot, icon, label, count };
       }
+      fabEl.title = L.fabTitle;
       fabEl.setAttribute('data-empty', annotations.length === 0 ? '1' : '0');
       fabSlots.dot.setAttribute('data-color', settings.defaultColor);
       fabSlots.dot.style.display = settings.autoHighlight ? '' : 'none';
       fabSlots.icon.style.display = settings.autoHighlight ? 'none' : '';
+      fabSlots.label.textContent = L.fabLabel;
       fabSlots.count.textContent = String(annotations.length);
       fabSlots.count.style.display = annotations.length > 0 ? 'inline-flex' : 'none';
       positionFab();
@@ -2201,14 +2563,16 @@
         convEl: captured.convEl || getActivePane()?.convEl || null,
       };
 
+      const L = tr();
       const color = COLOR_LABEL[settings.defaultColor] ? settings.defaultColor : 'amber';
-      const styleLabel = BRUSH_LABEL[settings.defaultStyle] || '背景色';
+      const colName = colorLabel(color);
+      const styleLabel = brushLabel(settings.defaultStyle);
       const btn = el('button', {
         type: 'button',
         class: 'ag-ann-quick-mark',
         'data-color': color,
-        'aria-label': `一键高亮（${COLOR_LABEL[color]} · ${styleLabel}）`,
-        title: `一键高亮（${COLOR_LABEL[color]} · ${styleLabel}）｜快捷键 1~4 上色 · C 写评论`,
+        'aria-label': L.quickMarkAria(colName, styleLabel),
+        title: L.quickMarkTitle(colName, styleLabel),
       });
       btn.appendChild(svgIcon('highlighter', 13));
       // Preserve live text selection on pointer/mousedown so click always highlights cleanly
@@ -2323,8 +2687,9 @@
               convEl: targetConvEl,
             });
           }
-          showToast(`${BRUSH_LABEL[useStyle]}已标记（${COLOR_LABEL[color]}）· 点右上角 × 或按 D 速删`, {
-            undoLabel: '撤销',
+          const L = tr();
+          showToast(L.toastMarked(brushLabel(useStyle), colorLabel(color)), {
+            undoLabel: L.undo,
             onUndo: async () => {
               stopAutoCancelDomWatch();
               lastAutoCreated = null;
@@ -2339,11 +2704,12 @@
         } else {
           stopAutoCancelDomWatch();
           lastAutoCreated = null;
-          showToast(commentText ? `已添加高亮与评论（${COLOR_LABEL[color]}）` : `已高亮标记（${COLOR_LABEL[color]}）`);
+          const L = tr();
+          showToast(commentText ? L.toastMarkedCmt(colorLabel(color)) : L.toastMarkedSimple(colorLabel(color)));
         }
         return res.annotation;
       } catch (err) {
-        showToast(`保存失败：${err?.message || err}`);
+        showToast(tr().toastSaveFail(err?.message || err));
         return null;
       }
     }
@@ -2537,8 +2903,9 @@
         renderFab();
       }
       await refreshOpenViews();
-      showToast('已删除标记', {
-        undoLabel: '撤销',
+      const L = tr();
+      showToast(L.toastDeleted, {
+        undoLabel: L.undo,
         onUndo: async () => {
           const pane = findPaneForConvId(cid);
           const restored = await rpc.call('restore', {
@@ -2554,7 +2921,7 @@
             renderFab();
           }
           await refreshOpenViews();
-          showToast('已恢复标记');
+          showToast(tr().toastRestored);
         },
       });
     }
@@ -2570,8 +2937,9 @@
       await refreshOpenViews();
       const activeConvEl = getActivePane()?.convEl || getConversationRoot();
       const proj = getProjectMetaForRoot(activeConvEl);
-      showToast(`已清理 ${res.clearedCount} 条已解决标记`, {
-        undoLabel: '撤销',
+      const L = tr();
+      showToast(L.toastCleared(res.clearedCount), {
+        undoLabel: L.undo,
         onUndo: async () => {
           const restored = await rpc.call('restore', {
             conversationId: cid,
@@ -2586,14 +2954,14 @@
             renderFab();
           }
           await refreshOpenViews();
-          showToast(`已恢复 ${deletedList.length} 条标记`);
+          showToast(tr().toastRestoredN(deletedList.length));
         },
       });
     }
 
     async function applyDefaultStyleToAllInConv() {
       if (!currentConvId || annotations.length === 0) {
-        showToast('当前会话暂无可切换的标记');
+        showToast(tr().toastNoSwitch);
         return;
       }
       const targetStyle = settings.defaultStyle;
@@ -2616,20 +2984,21 @@
       applyHighlights();
       renderOverlaysNow();
       await refreshOpenViews();
-      showToast(`已将本会话全部标记切换为「${BRUSH_LABEL[targetStyle]}」`);
+      showToast(tr().toastAppliedAll(brushLabel(targetStyle)));
     }
 
     function buildBrushDropdown(currentStyle, { onPickCurrent, onPickDefault } = {}) {
       let menuEl = null;
+      const L = tr();
       const wrap = el('div', { class: 'ag-ann-brush-wrap' });
       const trigger = el('button', {
         type: 'button',
         class: 'ag-ann-brush-trigger',
         'aria-haspopup': 'menu',
         'aria-expanded': 'false',
-        title: '点击切换当前笔刷或默认笔刷',
+        title: L.brushTip,
       });
-      const lbl = el('span', null, BRUSH_LABEL[currentStyle] || '水彩笔');
+      const lbl = el('span', null, brushLabel(currentStyle));
       trigger.appendChild(lbl);
       trigger.appendChild(svgIcon('caretDown', 11));
       wrap.appendChild(trigger);
@@ -2648,10 +3017,11 @@
           closeMenu();
           return;
         }
+        const M = tr();
         const menu = el('div', { class: 'ag-ann-brush-menu', role: 'menu' });
 
         if (typeof onPickCurrent === 'function') {
-          menu.appendChild(el('div', { class: 'ag-ann-menu-sec' }, '当前标记笔刷'));
+          menu.appendChild(el('div', { class: 'ag-ann-menu-sec' }, M.brushSecCurrent));
           for (const b of BRUSH_STYLES) {
             const row = el('button', {
               type: 'button',
@@ -2659,7 +3029,7 @@
               role: 'menuitemradio',
               'data-active': b.id === currentStyle ? '1' : '0',
             });
-            row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id }, b.label));
+            row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id }, brushLabel(b.id)));
             if (b.id === currentStyle) row.appendChild(svgIcon('check', 12));
             row.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -2671,7 +3041,7 @@
           menu.appendChild(el('div', { class: 'ag-ann-menu-sep' }));
         }
 
-        menu.appendChild(el('div', { class: 'ag-ann-menu-sec' }, '切换默认笔刷（后续划词）'));
+        menu.appendChild(el('div', { class: 'ag-ann-menu-sec' }, M.brushSecDefault));
         for (const b of BRUSH_STYLES) {
           const row = el('button', {
             type: 'button',
@@ -2679,14 +3049,14 @@
             role: 'menuitemradio',
             'data-active': b.id === settings.defaultStyle ? '1' : '0',
           });
-          row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id }, b.label));
+          row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id }, brushLabel(b.id)));
           if (b.id === settings.defaultStyle) row.appendChild(svgIcon('check', 12));
           row.addEventListener('click', (e) => {
             e.stopPropagation();
             closeMenu();
             updateSettings({ defaultStyle: b.id });
             onPickDefault?.(b.id);
-            showToast(`默认笔刷已切换为「${b.label}」`);
+            showToast(tr().toastBrushDefault(brushLabel(b.id)));
           });
           menu.appendChild(row);
         }
@@ -2698,7 +3068,7 @@
           role: 'menuitemcheckbox',
           'aria-checked': settings.autoHighlight ? 'true' : 'false',
         });
-        autoRow.appendChild(el('span', null, '划过直接高亮'));
+        autoRow.appendChild(el('span', null, M.brushInstantToggle));
         const track = el('span', { class: 'ag-ann-switch-track', 'data-on': settings.autoHighlight ? '1' : '0' });
         track.appendChild(el('span', { class: 'ag-ann-switch-thumb' }));
         autoRow.appendChild(track);
@@ -2706,7 +3076,7 @@
           e.stopPropagation();
           closeMenu();
           updateSettings({ autoHighlight: !settings.autoHighlight });
-          showToast(settings.autoHighlight ? '已切换为「划过即高亮」模式' : '已切换为「点标高亮」模式（日常划选不误标）');
+          showToast(settings.autoHighlight ? tr().toastModeInstant : tr().toastModeClick);
         });
         menu.appendChild(autoRow);
 
@@ -2715,17 +3085,18 @@
         trigger.setAttribute('aria-expanded', 'true');
       });
 
-      return { wrap, trigger, closeMenu, setLabel: (st) => (lbl.textContent = BRUSH_LABEL[st] || '水彩笔') };
+      return { wrap, trigger, closeMenu, setLabel: (st) => (lbl.textContent = brushLabel(st)) };
     }
 
     function openNewCommentPopover(saved) {
       clearHoverFocus();
       closePopover();
       setPreviewHighlight(saved.range);
+      const L = tr();
       let chosenColor = settings.defaultColor;
       let chosenStyle = settings.defaultStyle;
 
-      const pop = el('div', { class: 'ag-ann-popover ag-ann-glass ag-ann-enter', role: 'dialog', 'aria-label': '添加评论' });
+      const pop = el('div', { class: 'ag-ann-popover ag-ann-glass ag-ann-enter', role: 'dialog', 'aria-label': L.popNewAria });
       const head = el('div', { class: 'ag-ann-pop-header' });
       const left = el('div', { class: 'ag-ann-pop-left' });
       const swatches = el('div', { class: 'ag-ann-swatches' });
@@ -2737,7 +3108,7 @@
           class: 'ag-ann-swatch',
           'data-color': c.id,
           'data-active': c.id === chosenColor ? '1' : '0',
-          title: c.label,
+          title: colorLabel(c.id),
         });
         b.addEventListener('click', () => {
           chosenColor = c.id;
@@ -2762,7 +3133,7 @@
       left.appendChild(brushDd.wrap);
       head.appendChild(left);
 
-      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '关闭' });
+      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.close });
       closeBtn.appendChild(svgIcon('close', 14));
       closeBtn.addEventListener('click', closePopover);
       head.appendChild(closeBtn);
@@ -2770,19 +3141,19 @@
       pop.appendChild(quoteEl);
 
       const form = el('div', { class: 'ag-ann-pop-form' });
-      const ta = el('textarea', { class: 'ag-ann-textarea', placeholder: '写下评论或修改意见（可复用官方 Quote 胶囊发给 Agent）…' });
+      const ta = el('textarea', { class: 'ag-ann-textarea', placeholder: L.popNewPh });
       const foot = el('div', { class: 'ag-ann-form-footer' });
-      foot.appendChild(el('span', { class: 'ag-ann-hint' }, '⌘↵ 保存 · ⇧⌘↵ 引用'));
+      foot.appendChild(el('span', { class: 'ag-ann-hint' }, L.popHintNew));
 
       const btns = el('div', { class: 'ag-ann-form-btns' });
-      const saveOnlyBtn = el('button', { type: 'button', class: 'ag-ann-btn' }, '仅保存');
+      const saveOnlyBtn = el('button', { type: 'button', class: 'ag-ann-btn' }, L.btnSave);
       const saveQuoteBtn = el('button', {
         type: 'button',
         class: 'ag-ann-btn ag-ann-btn-primary',
-        title: '保存高亮与评论，并复用官方原生 Quote 胶囊填入输入框',
+        title: L.btnSaveQuoteTitle,
       });
       saveQuoteBtn.appendChild(svgIcon('send', 12));
-      saveQuoteBtn.appendChild(el('span', null, '保存并引用'));
+      saveQuoteBtn.appendChild(el('span', null, L.btnSaveQuote));
 
       const submit = async (quoteToComposer) => {
         const body = ta.value.trim();
@@ -2823,6 +3194,7 @@
       closeToolbar();
       const wasOpen = Boolean(popoverEl);
       closePopover();
+      const L = tr();
       const targetCid = opts.conversationId || ann.conversationId || currentConvId;
       const targetConvEl = opts.convEl || findPaneForConvId(targetCid)?.convEl || getActivePane()?.convEl || null;
       const popOpts = { conversationId: targetCid, convEl: targetConvEl };
@@ -2832,7 +3204,7 @@
       const pop = el('div', {
         class: `ag-ann-popover ag-ann-glass${wasOpen ? '' : ' ag-ann-enter'}`,
         role: 'dialog',
-        'aria-label': '标记与评论',
+        'aria-label': L.popEditAria,
       });
       const head = el('div', { class: 'ag-ann-pop-header' });
       const left = el('div', { class: 'ag-ann-pop-left' });
@@ -2843,7 +3215,7 @@
           class: 'ag-ann-swatch',
           'data-color': c.id,
           'data-active': liveAnn.color === c.id ? '1' : '0',
-          title: `切换颜色：${c.label}`,
+          title: L.colorTip(colorLabel(c.id)),
         });
         b.addEventListener('click', async () => {
           const res = await rpc.call('update', { conversationId: targetCid, annotationId: liveAnn.id, color: c.id });
@@ -2882,7 +3254,7 @@
         type: 'button',
         class: 'ag-ann-icon-btn',
         'data-active': liveAnn.resolved ? '1' : '0',
-        title: liveAnn.resolved ? '重新打开' : '标为已解决',
+        title: liveAnn.resolved ? L.reopen : L.markDone,
       });
       resolveBtn.appendChild(svgIcon('check', 14));
       resolveBtn.addEventListener('click', async () => {
@@ -2898,7 +3270,7 @@
       });
       acts.appendChild(resolveBtn);
 
-      const sendBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '复用官方 Quote 胶囊发给 Agent' });
+      const sendBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.quoteToAgent });
       sendBtn.appendChild(svgIcon('send', 13));
       sendBtn.addEventListener('click', () => {
         sendSingleToAgent(liveAnn, { convEl: targetConvEl });
@@ -2906,19 +3278,19 @@
       });
       acts.appendChild(sendBtn);
 
-      const cpBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '复制原文' });
+      const cpBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.copyText });
       cpBtn.appendChild(svgIcon('copy', 13));
       cpBtn.addEventListener('click', () => {
-        copyToClipboard(liveAnn.anchor?.exact || '').then(() => showToast('已复制高亮原文'));
+        copyToClipboard(liveAnn.anchor?.exact || '').then(() => showToast(tr().toastCopiedQuote));
       });
       acts.appendChild(cpBtn);
 
-      const delBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', 'data-danger': '1', title: '删除此标记（支持撤销）' });
+      const delBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', 'data-danger': '1', title: L.deleteUndoable });
       delBtn.appendChild(svgIcon('trash', 13));
       delBtn.addEventListener('click', () => deleteWithUndo(liveAnn, targetCid));
       acts.appendChild(delBtn);
 
-      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '关闭' });
+      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.close });
       closeBtn.appendChild(svgIcon('close', 14));
       closeBtn.addEventListener('click', closePopover);
       acts.appendChild(closeBtn);
@@ -2937,7 +3309,7 @@
           const ops = el('div', { class: 'ag-ann-comment-ops' });
           const bodyEl = el('div', null, cmt.body);
           if (cmt.author !== 'agent') {
-            const editCmt = el('button', { type: 'button', class: 'ag-ann-link-btn' }, '编辑');
+            const editCmt = el('button', { type: 'button', class: 'ag-ann-link-btn' }, L.btnEdit);
             editCmt.addEventListener('click', () => {
               bodyEl.textContent = '';
               const editTa = el('textarea', { class: 'ag-ann-textarea' });
@@ -2945,9 +3317,9 @@
               editTa.style.minHeight = '48px';
               const saveRow = el('div', { class: 'ag-ann-form-footer' });
               saveRow.style.marginTop = '6px';
-              const cancelBtn = el('button', { type: 'button', class: 'ag-ann-btn' }, '取消');
+              const cancelBtn = el('button', { type: 'button', class: 'ag-ann-btn' }, L.btnCancel);
               cancelBtn.addEventListener('click', () => openExistingPopover(liveAnn, anchorRect, popOpts));
-              const okBtn = el('button', { type: 'button', class: 'ag-ann-btn ag-ann-btn-primary' }, '保存');
+              const okBtn = el('button', { type: 'button', class: 'ag-ann-btn ag-ann-btn-primary' }, L.btnSave);
               const commitEdit = async () => {
                 const nextBody = editTa.value.trim();
                 if (!nextBody) return;
@@ -2976,7 +3348,7 @@
             });
             ops.appendChild(editCmt);
           }
-          const delCmt = el('button', { type: 'button', class: 'ag-ann-link-btn', 'data-danger': '1' }, '删除');
+          const delCmt = el('button', { type: 'button', class: 'ag-ann-link-btn', 'data-danger': '1' }, L.btnDelete);
           delCmt.addEventListener('click', async () => {
             const res = await rpc.call('deleteComment', {
               conversationId: targetCid,
@@ -3000,11 +3372,11 @@
       const form = el('div', { class: 'ag-ann-pop-form' });
       const ta = el('textarea', {
         class: 'ag-ann-textarea',
-        placeholder: liveAnn.comments?.length ? '补充一条评论…' : '给这条高亮加上评论…',
+        placeholder: liveAnn.comments?.length ? L.popReplyPh : L.popAddFirstPh,
       });
       const foot = el('div', { class: 'ag-ann-form-footer' });
-      foot.appendChild(el('span', { class: 'ag-ann-hint' }, '⌘↵ 添加'));
-      const addBtn = el('button', { type: 'button', class: 'ag-ann-btn ag-ann-btn-primary' }, '添加评论');
+      foot.appendChild(el('span', { class: 'ag-ann-hint' }, L.popHintReply));
+      const addBtn = el('button', { type: 'button', class: 'ag-ann-btn ag-ann-btn-primary' }, L.btnAdd);
 
       const submitReply = async () => {
         const body = ta.value.trim();
@@ -3043,12 +3415,12 @@
     }
 
     function buildQuoteItem(ann, extraConvTitle = '') {
-      const label = COLOR_LABEL[ann.color] || '重点';
+      const label = colorLabel(ann.color);
       const isCode = ann.anchor?.contextType === 'code';
       const rawExact = String(ann.anchor?.exact || '').trim();
       const quote = isCode ? `\`\`\`${ann.anchor.codeLang || ''}\n${rawExact}\n\`\`\`` : rawExact;
       const userComments = (ann.comments || [])
-        .map((c) => (c.author === 'agent' ? `（Agent）${c.body}` : c.body))
+        .map((c) => (c.author === 'agent' ? `${tr().agentPrefix}${c.body}` : c.body))
         .filter(Boolean);
       return {
         rawQuote: rawExact,
@@ -3056,19 +3428,25 @@
         isCode,
         tag: extraConvTitle ? `${label} · ${extraConvTitle}` : label,
         fromConvTitle: extraConvTitle || '',
-        comment: userComments.join('；'),
+        comment: userComments.join(langCode() === 'en' ? '; ' : '；'),
       };
     }
 
     function sendSingleToAgent(ann, opts = {}) {
+      const L = tr();
       const item = buildQuoteItem(ann, opts.fromConvTitle || '');
+      const isEn = langCode() === 'en';
       const fallbackLines = [
         item.isCode
-          ? `针对标记 **[${item.tag}]** 的代码片段：\n${item.quote}`
-          : `针对标记 **[${item.tag}]** 的原文：「${item.quote.replace(/\n+/g, ' ')}」`,
+          ? isEn
+            ? `Regarding **[${item.tag}]** code:\n${item.quote}`
+            : `针对标记 **[${item.tag}]** 的代码片段：\n${item.quote}`
+          : isEn
+            ? `Regarding **[${item.tag}]**: "${item.quote.replace(/\n+/g, ' ')}"`
+            : `针对标记 **[${item.tag}]** 的原文：「${item.quote.replace(/\n+/g, ' ')}」`,
       ];
       if (ann.comments?.length) {
-        for (const c of ann.comments) fallbackLines.push(`- 评论：${c.body}`);
+        for (const c of ann.comments) fallbackLines.push(isEn ? `- Note: ${c.body}` : `- 评论：${c.body}`);
       }
       const fallbackText = fallbackLines.join('\n');
       suppressNativeQuoteObserverUntil = Date.now() + 650;
@@ -3076,18 +3454,19 @@
       const res = insertQuoteItemsIntoComposer([item], fallbackText, targetConvEl);
       if (res.ok) {
         if (res.mode === 'native-quote') {
-          showToast(opts.savedToo ? '已保存并插入官方 Quote 胶囊' : '已复用官方 Quote 胶囊填入输入框');
+          showToast(opts.savedToo ? L.toastQuoteSaved : L.toastQuoteInserted);
         } else {
-          showToast(opts.savedToo ? '已保存并填入输入框' : '已填入输入框，确认后按 Enter 发送');
+          showToast(opts.savedToo ? L.toastPlainSaved : L.toastPlainInserted);
         }
       } else {
-        copyToClipboard(fallbackText).then(() => showToast('未找到输入框，已复制到剪贴板'));
+        copyToClipboard(fallbackText).then(() => showToast(tr().toastCopiedClip));
       }
     }
 
     async function sendVisibleListToAgent(list) {
+      const L = tr();
       if (!list || list.length === 0) {
-        showToast('当前筛选下没有可发送的标记');
+        showToast(L.toastNothingSend);
         return;
       }
       const items = list.map((a) =>
@@ -3106,14 +3485,10 @@
       suppressNativeQuoteObserverUntil = Date.now() + 650;
       const res = insertQuoteItemsIntoComposer(items, fallbackText, getActivePane()?.convEl || null);
       if (res.ok) {
-        showToast(
-          res.mode === 'native-quote'
-            ? `已插入 ${items.length} 条官方 Quote 胶囊与评论`
-            : '已打包填入输入框，可微调后发送'
-        );
+        showToast(res.mode === 'native-quote' ? L.toastQuoteBatch(items.length) : L.toastPlainBatch);
       } else {
         await copyToClipboard(fallbackText);
-        showToast('已复制到剪贴板');
+        showToast(L.toastCopiedClip);
       }
     }
 
@@ -3134,11 +3509,11 @@
         }
       }
       if (!text) {
-        showToast('当前筛选下没有可导出的标记');
+        showToast(tr().toastNothingExport);
         return;
       }
       await copyToClipboard(text);
-      showToast('已复制 Obsidian 格式 Markdown');
+      showToast(tr().toastCopiedMd);
     }
 
     function jumpToRange(range) {
@@ -3163,7 +3538,7 @@
         entry = findEntry();
       }
       if (!entry?.range) {
-        showToast('该原文当前不在页面视口中（可能已被折叠）');
+        showToast(tr().toastNotVisible);
         return;
       }
       const pane = visiblePanes.find((p) => p.convEl === entry.convEl);
@@ -3215,8 +3590,8 @@
         } catch {}
       }
       pendingJump = null;
-      const title = ann?.conversationTitle || `会话 ${targetConvId.slice(0, 8)}`;
-      showToast(`请从左侧栏打开「${title}」，打开后将自动恢复高亮`);
+      const title = ann?.conversationTitle || `${targetConvId.slice(0, 8)}`;
+      showToast(tr().toastOpenSidebar(title));
     }
 
     function getEffectiveQueryParams() {
@@ -3295,6 +3670,7 @@
     }
 
     function buildAnnotationCard(ann, { isCrossConv = false } = {}) {
+      const L = tr();
       const card = el('div', {
         class: 'ag-ann-card',
         'data-color': ann.color,
@@ -3309,7 +3685,7 @@
         {
           class: 'ag-ann-card-quote',
           'data-code': isCode ? '1' : '0',
-          title: isLocal ? '点击定位到原文' : '点击尝试跳去原会话',
+          title: isLocal ? L.jumpToText : L.jumpToSource,
         },
         ann.anchor.exact
       );
@@ -3326,7 +3702,7 @@
       if (ann.comments?.length) {
         const cmts = el('div', { class: 'ag-ann-card-comments' });
         for (const c of ann.comments) {
-          const tag = c.author === 'agent' ? 'Agent：' : '';
+          const tag = c.author === 'agent' ? L.agentPrefix : '';
           cmts.appendChild(el('div', { class: 'ag-ann-card-cmt' }, `${tag}${c.body}`));
         }
         card.appendChild(cmts);
@@ -3334,18 +3710,18 @@
 
       const foot = el('div', { class: 'ag-ann-card-foot' });
       const codeTag = isCode ? ` · ${ann.anchor.codeLang || 'code'}` : '';
-      const styleTag = BRUSH_LABEL[effectiveStyle(ann)] || '';
-      const metaParts = [COLOR_LABEL[ann.color] || '重点'];
+      const styleTag = brushLabel(effectiveStyle(ann));
+      const metaParts = [colorLabel(ann.color)];
       if (styleTag) metaParts.push(styleTag);
       if (codeTag) metaParts[0] += codeTag;
-      if (ann.resolved) metaParts.push('已解决');
+      if (ann.resolved) metaParts.push(L.doneTag);
       if (isCrossConv && ann.projectName) metaParts.push(ann.projectName);
       metaParts.push(fmtTime(ann.createdAt));
       foot.appendChild(el('span', null, metaParts.join(' · ')));
 
       const acts = el('div', { class: 'ag-ann-card-acts' });
       if (isLocal) {
-        const jmp = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '定位到原文' });
+        const jmp = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.jumpToText });
         jmp.appendChild(svgIcon('jump', 14));
         jmp.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -3354,7 +3730,7 @@
         });
         acts.appendChild(jmp);
 
-        const cmtQuick = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '查看或添加评论' });
+        const cmtQuick = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.commentBtn });
         cmtQuick.appendChild(svgIcon('comment', 13));
         cmtQuick.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -3363,7 +3739,7 @@
         });
         acts.appendChild(cmtQuick);
       } else {
-        const navBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '尝试跳去原会话' });
+        const navBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.jumpToSource });
         navBtn.appendChild(svgIcon('external', 13));
         navBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -3375,7 +3751,7 @@
       const snd = el('button', {
         type: 'button',
         class: 'ag-ann-icon-btn',
-        title: isLocal ? '复用官方 Quote 胶囊发给 Agent' : '以官方 Quote 胶囊引用到当前输入框',
+        title: isLocal ? L.quoteToAgent : L.quoteToCurrent,
       });
       snd.appendChild(svgIcon('send', 13));
       snd.addEventListener('click', (ev) => {
@@ -3389,7 +3765,7 @@
         type: 'button',
         class: 'ag-ann-icon-btn',
         'data-active': ann.resolved ? '1' : '0',
-        title: ann.resolved ? '重新打开' : '标为已解决',
+        title: ann.resolved ? L.reopen : L.markDone,
       });
       resBtn.appendChild(svgIcon('check', 14));
       resBtn.addEventListener('click', async (ev) => {
@@ -3413,7 +3789,7 @@
       });
       acts.appendChild(resBtn);
 
-      const del = el('button', { type: 'button', class: 'ag-ann-icon-btn', 'data-danger': '1', title: '删除（支持撤销）' });
+      const del = el('button', { type: 'button', class: 'ag-ann-icon-btn', 'data-danger': '1', title: L.deleteUndoable });
       del.appendChild(svgIcon('trash', 13));
       del.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3431,14 +3807,15 @@
         for (const ann of list) container.appendChild(buildAnnotationCard(ann, { isCrossConv: false }));
         return;
       }
+      const L = tr();
       const groups = new Map();
       for (const ann of list) {
         const cid = ann.conversationId || currentConvId;
         if (!groups.has(cid)) {
           groups.set(cid, {
             conversationId: cid,
-            conversationTitle: ann.conversationTitle || `会话 ${cid.slice(0, 8)}`,
-            projectName: ann.projectName || '未归属项目',
+            conversationTitle: ann.conversationTitle || `${cid.slice(0, 8)}`,
+            projectName: ann.projectName || L.unassignedProject,
             items: [],
           });
         }
@@ -3452,7 +3829,7 @@
           el('span', { class: 'ag-ann-group-title', title: `${grp.projectName} / ${grp.conversationTitle}` }, `${collapsed ? '▸' : '▾'} ${grp.conversationTitle}`)
         );
         const isCur = grp.conversationId === currentConvId;
-        head.appendChild(el('span', { class: 'ag-ann-group-meta' }, `${isCur ? '当前 · ' : ''}${grp.items.length} 条`));
+        head.appendChild(el('span', { class: 'ag-ann-group-meta' }, `${isCur ? L.groupNow : ''}${L.groupCount(grp.items.length)}`));
         head.addEventListener('click', () => {
           if (collapsedGroups.has(grp.conversationId)) collapsedGroups.delete(grp.conversationId);
           else collapsedGroups.add(grp.conversationId);
@@ -3493,7 +3870,8 @@
 
     function ensureDrawerShell() {
       if (drawerEl && drawerSlots) return;
-      const drawer = el('aside', { class: 'ag-ann-drawer ag-ann-glass ag-ann-enter', role: 'complementary', 'aria-label': '对话标记抽屉' });
+      const L = tr();
+      const drawer = el('aside', { class: 'ag-ann-drawer ag-ann-glass ag-ann-enter', role: 'complementary', 'aria-label': L.drawerAria });
       drawer.addEventListener('animationend', () => drawer.classList.remove('ag-ann-enter'), { once: true });
       // Isolate pointer/mouse down from host window drag/focus listeners while preserving native input/select behavior
       drawer.addEventListener('mousedown', (ev) => ev.stopPropagation());
@@ -3501,7 +3879,7 @@
 
       const head = el('div', { class: 'ag-ann-drawer-head' });
       const titleWrap = el('div', { class: 'ag-ann-drawer-title' });
-      const backBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '返回标记列表' });
+      const backBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.drawerBack });
       backBtn.appendChild(svgIcon('back', 15));
       backBtn.style.display = 'none';
       backBtn.addEventListener('click', (ev) => {
@@ -3512,11 +3890,11 @@
       const titleIconSlot = el('span', null);
       titleIconSlot.style.display = 'inline-flex';
       titleIconSlot.appendChild(svgIcon('bookmark', 15));
-      const titleText = el('span', null, '对话标记');
+      const titleText = el('span', null, L.drawerTitleConv(0));
       titleWrap.append(backBtn, titleIconSlot, titleText);
 
       const headActs = el('div', { class: 'ag-ann-drawer-head-acts' });
-      const settingsBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '设置（默认笔刷 / 划过高亮 / 默认颜色）' });
+      const settingsBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.drawerSettingsTitle });
       settingsBtn.appendChild(svgIcon('settings', 15));
       settingsBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3525,7 +3903,7 @@
       });
       headActs.appendChild(settingsBtn);
 
-      const expandBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '展开宽屏总览（Alt+Shift+O）' });
+      const expandBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.drawerExpandTitle });
       expandBtn.appendChild(svgIcon('expand', 15));
       expandBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3533,7 +3911,7 @@
       });
       headActs.appendChild(expandBtn);
 
-      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '关闭 (Esc)' });
+      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.closeEsc });
       closeBtn.appendChild(svgIcon('close', 15));
       closeBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3546,14 +3924,14 @@
       const listView = el('div', null);
       listView.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;';
 
-      const scopeBar = el('div', { class: 'ag-ann-scope-bar', role: 'tablist', 'aria-label': '查看范围' });
+      const scopeBar = el('div', { class: 'ag-ann-scope-bar', role: 'tablist', 'aria-label': L.scopeAria });
       const scopeBtns = {};
       for (const sd of [
-        { id: 'conv', label: '当前会话' },
-        { id: 'project', label: '当前项目' },
-        { id: 'all', label: '全部项目' },
+        { id: 'conv', text: L.scopeConv },
+        { id: 'project', text: L.scopeProject },
+        { id: 'all', text: L.scopeAll },
       ]) {
-        const sb = el('button', { type: 'button', class: 'ag-ann-scope-btn' }, sd.label);
+        const sb = el('button', { type: 'button', class: 'ag-ann-scope-btn' }, sd.text);
         sb.addEventListener('click', (ev) => {
           ev.stopPropagation();
           activeScope = sd.id;
@@ -3568,12 +3946,12 @@
 
       const selectRow = el('div', { class: 'ag-ann-select-row' });
 
-      // Persistent Subbar (penPill + clearResolved button stay mounted forever!)
+      // Persistent Subbar (penPill + clearDone button stay mounted forever!)
       const subbar = el('div', { class: 'ag-ann-drawer-subbar' });
       const penPill = el('button', {
         type: 'button',
         class: 'ag-ann-pen-pill',
-        title: '点击打开设置调整默认笔刷与划词模式',
+        title: L.penPillTitle,
       });
       const penDot = el('span', { class: 'ag-ann-margin-dot', 'data-color': settings.defaultColor });
       const penLabel = el('span', null, '');
@@ -3585,11 +3963,7 @@
       });
 
       const subRight = el('div', { class: 'ag-ann-subbar-right' });
-      const clearBtn = el(
-        'button',
-        { type: 'button', class: 'ag-ann-clear-btn', title: '批量删除本会话已解决标记（支持撤销）' },
-        ''
-      );
+      const clearBtn = el('button', { type: 'button', class: 'ag-ann-clear-btn', title: L.clearDoneTitle }, '');
       clearBtn.style.display = 'none';
       clearBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3601,12 +3975,12 @@
       const tabs = el('div', { class: 'ag-ann-tabs', role: 'tablist' });
       const kindBtns = {};
       for (const td of [
-        { id: 'all', label: '全部' },
-        { id: 'comments', label: '有评论' },
-        { id: 'highlights', label: '仅高亮' },
-        { id: 'unresolved', label: '待处理' },
+        { id: 'all', text: L.tabAll },
+        { id: 'comments', text: L.tabComments },
+        { id: 'highlights', text: L.tabHighlights },
+        { id: 'unresolved', text: L.tabOpen },
       ]) {
-        const tb = el('button', { type: 'button', class: 'ag-ann-tab', role: 'tab' }, td.label);
+        const tb = el('button', { type: 'button', class: 'ag-ann-tab', role: 'tab' }, td.text);
         tb.addEventListener('click', (ev) => {
           ev.stopPropagation();
           activeKind = td.id;
@@ -3619,7 +3993,8 @@
 
       const filterRow = el('div', { class: 'ag-ann-filter-row' });
       const colorChips = {};
-      const allChip = el('button', { type: 'button', class: 'ag-ann-chip' }, '全部');
+      const colorChipLabels = {};
+      const allChip = el('button', { type: 'button', class: 'ag-ann-chip' }, L.chipAll);
       allChip.addEventListener('click', (ev) => {
         ev.stopPropagation();
         activeColorFilter = '';
@@ -3630,8 +4005,8 @@
       filterRow.appendChild(allChip);
       for (const c of COLORS) {
         const chip = el('button', { type: 'button', class: 'ag-ann-chip' });
-        chip.appendChild(el('span', { class: 'ag-ann-margin-dot', 'data-color': c.id }));
-        chip.appendChild(el('span', null, c.label));
+        const lblSpan = el('span', null, colorLabel(c.id));
+        chip.append(el('span', { class: 'ag-ann-margin-dot', 'data-color': c.id }), lblSpan);
         chip.addEventListener('click', (ev) => {
           ev.stopPropagation();
           activeColorFilter = activeColorFilter === c.id ? '' : c.id;
@@ -3639,10 +4014,11 @@
           if (activeScope !== 'conv') refreshDrawerScopedAsync();
         });
         colorChips[c.id] = chip;
+        colorChipLabels[c.id] = lblSpan;
         filterRow.appendChild(chip);
       }
 
-      const search = el('input', { type: 'search', class: 'ag-ann-search', placeholder: '筛选本会话高亮或评论…' });
+      const search = el('input', { type: 'search', class: 'ag-ann-search', placeholder: L.searchConvPh });
       search.addEventListener('input', (ev) => {
         searchQuery = ev.target.value;
         updateDrawer();
@@ -3656,9 +4032,9 @@
       const batchBtn = el('button', {
         type: 'button',
         class: 'ag-ann-btn ag-ann-btn-primary',
-        title: '复用官方原生 Quote 胶囊将所选标记与评论填入输入框',
+        title: L.batchBtnTitle,
       });
-      const batchLabel = el('span', null, '引用给 Agent (0)');
+      const batchLabel = el('span', null, L.btnQuoteBatch(0));
       batchBtn.append(svgIcon('send', 13), batchLabel);
       batchBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3668,7 +4044,7 @@
       });
 
       const expBtn = el('button', { type: 'button', class: 'ag-ann-btn' });
-      const expLabel = el('span', null, '复制 MD');
+      const expLabel = el('span', null, L.btnCopyMd);
       expBtn.append(svgIcon('copy', 13), expLabel);
       expBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3683,18 +4059,13 @@
       const settingsView = el('div', { class: 'ag-ann-settings' });
       settingsView.style.display = 'none';
 
+      // 1. Selection Mode
       const g1 = el('div', { class: 'ag-ann-set-group' });
-      g1.appendChild(el('div', { class: 'ag-ann-set-label' }, '划词触发模式'));
-      g1.appendChild(
-        el(
-          'div',
-          { class: 'ag-ann-set-desc' },
-          '「点标高亮」（默认）在划选或双击文字时仅浮现右上角迷你标记钮，点一下即可高亮，日常复制与引用零干扰；「划过即高亮」则拖选松手直接高亮。'
-        )
-      );
+      const modeLabelEl = el('div', { class: 'ag-ann-set-label' }, L.setModeLabel);
+      const modeDescEl = el('div', { class: 'ag-ann-set-desc' }, L.setModeDescClick);
       const seg = el('div', { class: 'ag-ann-seg2' });
-      const manBtn = el('button', { type: 'button' }, '点标高亮');
-      const autoBtn = el('button', { type: 'button' }, '划过即高亮');
+      const manBtn = el('button', { type: 'button' }, L.modeClick);
+      const autoBtn = el('button', { type: 'button' }, L.modeInstant);
       manBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         updateSettings({ autoHighlight: false });
@@ -3704,51 +4075,58 @@
         updateSettings({ autoHighlight: true });
       });
       seg.append(manBtn, autoBtn);
-      g1.appendChild(seg);
+      g1.append(modeLabelEl, modeDescEl, seg);
 
+      // 2. Default Color
       const g2 = el('div', { class: 'ag-ann-set-group' });
-      g2.appendChild(el('div', { class: 'ag-ann-set-label' }, '默认高亮颜色'));
+      const colorLabelEl = el('div', { class: 'ag-ann-set-label' }, L.setColorLabel);
       const cGrid = el('div', { class: 'ag-ann-color-grid' });
       const setColorOpts = {};
+      const setColorLabels = {};
       for (const c of COLORS) {
         const opt = el('button', { type: 'button', class: 'ag-ann-color-opt' });
-        opt.appendChild(el('span', { class: 'ag-ann-swatch', 'data-color': c.id }));
-        opt.appendChild(el('span', null, c.label));
+        const cName = el('span', null, colorLabel(c.id));
+        opt.append(el('span', { class: 'ag-ann-swatch', 'data-color': c.id }), cName);
         opt.addEventListener('click', (ev) => {
           ev.stopPropagation();
           updateSettings({ defaultColor: c.id });
         });
         setColorOpts[c.id] = opt;
+        setColorLabels[c.id] = cName;
         cGrid.appendChild(opt);
       }
-      g2.appendChild(cGrid);
+      g2.append(colorLabelEl, cGrid);
 
+      // 3. Default Brush + Apply to all in chat
       const g3 = el('div', { class: 'ag-ann-set-group' });
-      g3.appendChild(el('div', { class: 'ag-ann-set-label' }, '默认笔刷样式'));
+      const brushLabelEl = el('div', { class: 'ag-ann-set-label' }, L.setBrushLabel);
       const bGrid = el('div', { class: 'ag-ann-brush-grid' });
       const setBrushCards = {};
+      const setBrushNames = {};
+      const setBrushSamples = {};
       for (const b of BRUSH_STYLES) {
         const card = el('button', { type: 'button', class: 'ag-ann-brush-card' });
-        card.appendChild(el('span', { class: 'ag-ann-brush-card-name' }, b.label));
-        card.appendChild(el('span', { class: 'ag-ann-brush-sample', 'data-style': b.id }, '示例文字'));
+        const nameEl = el('span', { class: 'ag-ann-brush-card-name' }, brushLabel(b.id));
+        const sampleEl = el('span', { class: 'ag-ann-brush-sample', 'data-style': b.id }, L.sampleText);
+        card.append(nameEl, sampleEl);
         card.addEventListener('click', (ev) => {
           ev.stopPropagation();
           updateSettings({ defaultStyle: b.id });
         });
         setBrushCards[b.id] = card;
+        setBrushNames[b.id] = nameEl;
+        setBrushSamples[b.id] = sampleEl;
         bGrid.appendChild(card);
       }
-      g3.appendChild(bGrid);
-
-      const applyAllBtn = el('button', { type: 'button', class: 'ag-ann-btn', style: 'width:100%;height:36px;margin-top:2px;' }, '');
+      const applyAllBtn = el('button', { type: 'button', class: 'ag-ann-btn', style: 'width:100%;height:34px;margin-top:2px;' }, '');
       applyAllBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (applyAllBtn.disabled) return;
         applyDefaultStyleToAllInConv();
       });
-      g3.appendChild(applyAllBtn);
+      g3.append(brushLabelEl, bGrid, applyAllBtn);
 
-      // Entire row is a single accessible switch button — effortless full-row hit target!
+      // 4. Native Quote Sync (single full-row accessible switch button)
       const g4 = el('div', { class: 'ag-ann-set-group' });
       const quoteSyncRow = el('button', {
         type: 'button',
@@ -3757,8 +4135,9 @@
         'aria-checked': 'false',
       });
       const qLeft = el('div', null);
-      qLeft.appendChild(el('div', { class: 'ag-ann-set-label' }, '原生 Quote ⌘L 留痕高亮'));
-      qLeft.appendChild(el('div', { class: 'ag-ann-set-desc' }, '开启后点击官方 Quote 按钮自动在原文留痕；默认关闭以保持整洁'));
+      const quoteLabelEl = el('div', { class: 'ag-ann-set-label' }, L.setQuoteLabel);
+      const quoteDescEl = el('div', { class: 'ag-ann-set-desc' }, L.setQuoteDesc);
+      qLeft.append(quoteLabelEl, quoteDescEl);
       const quoteTrack = el('span', { class: 'ag-ann-switch-track', 'data-on': '0' });
       quoteTrack.appendChild(el('span', { class: 'ag-ann-switch-thumb' }));
       quoteSyncRow.append(qLeft, quoteTrack);
@@ -3768,22 +4147,42 @@
       });
       g4.appendChild(quoteSyncRow);
 
-      // 5. Version & npm Auto-Update Controls
+      // 5. Interface Language (Auto / 中文 / EN)
+      const gLang = el('div', { class: 'ag-ann-set-group' });
+      const langLabelEl = el('div', { class: 'ag-ann-set-label' }, L.setLangLabel);
+      const langSeg = el('div', { class: 'ag-ann-seg3' });
+      const langBtns = {};
+      for (const lg of [
+        { id: 'auto', text: L.langAuto },
+        { id: 'zh', text: L.langZh },
+        { id: 'en', text: L.langEn },
+      ]) {
+        const b = el('button', { type: 'button' }, lg.text);
+        b.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          updateSettings({ language: lg.id });
+        });
+        langBtns[lg.id] = b;
+        langSeg.appendChild(b);
+      }
+      gLang.append(langLabelEl, langSeg);
+
+      // 6. Version & Auto-Update (default: auto)
       const g5 = el('div', { class: 'ag-ann-set-group' });
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
-      updHead.appendChild(el('span', { class: 'ag-ann-set-label' }, '插件版本与自动更新'));
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '1.9.0'}`);
-      updHead.appendChild(updVerBadge);
-      const updDesc = el('div', { class: 'ag-ann-set-desc' }, '数据与设置独立持久化在用户数据目录，升级或重装均不丢失。');
+      const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.0.0'}`);
+      updHead.append(updLabelEl, updVerBadge);
+      const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
       const updModeBtns = {};
       for (const um of [
-        { id: 'off', label: '关闭' },
-        { id: 'notify', label: '提醒更新' },
-        { id: 'auto', label: '自动更新' },
+        { id: 'auto', text: L.updAuto },
+        { id: 'notify', text: L.updNotify },
+        { id: 'off', text: L.updOff },
       ]) {
-        const b = el('button', { type: 'button' }, um.label);
+        const b = el('button', { type: 'button' }, um.text);
         b.addEventListener('click', (ev) => {
           ev.stopPropagation();
           updateSettings({ updateMode: um.id });
@@ -3791,31 +4190,37 @@
         updModeBtns[um.id] = b;
         updSeg.appendChild(b);
       }
-      const updActionBtn = el('button', { type: 'button', class: 'ag-ann-btn', style: 'width:100%;height:34px;' }, '检查更新');
+      const updActionBtn = el('button', { type: 'button', class: 'ag-ann-btn', style: 'width:100%;height:34px;' }, L.updCheck);
       updActionBtn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         if (updateBusy) return;
         updateBusy = true;
         updateSettingsInsideDrawer();
         try {
+          const curL = tr();
           if (updateStatus.updateAvailable) {
             const res = await rpc.call('applyUpdate', {});
             if (res?.updated) {
-              updateStatus = { ...updateStatus, updateAvailable: false, status: 'up-to-date', latestVersion: res.toVersion, message: `已更新至 v${res.toVersion}，即将自动重载` };
-              showToast(`已安全更新至 v${res.toVersion}，Antigravity 将自动重载`);
+              updateStatus = { ...updateStatus, updateAvailable: false, status: 'applied', latestVersion: res.toVersion, error: '' };
+              showToast(curL.updApplied(res.toVersion));
             } else {
-              updateStatus = { ...updateStatus, message: res?.message || res?.error || '暂无需更新' };
-              showToast(updateStatus.message);
+              const reason = res?.status === 'preview' ? curL.updPreviewMode : res?.error ? curL.updFailed(res.error) : curL.updNoAction;
+              updateStatus = { ...updateStatus, status: res?.status || 'idle', error: res?.error || '' };
+              showToast(reason);
             }
           } else {
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              showToast(res.updateAvailable ? `发现新版本 v${res.latestVersion}` : res.message || `已是最新版本 (v${res.currentVersion || BOOT.version})`);
+              const ver = res.currentVersion || BOOT.version || '2.0.0';
+              if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
+              else if (res.status === 'unpublished') showToast(curL.updUnpublished);
+              else if (res.error) showToast(curL.updFailed(res.error));
+              else showToast(curL.updUpToDate(ver));
             }
           }
         } catch (err) {
-          showToast(`更新操作失败：${err?.message || err}`);
+          showToast(tr().updFailed(err?.message || err));
         } finally {
           updateBusy = false;
           if (drawerOpen && drawerSettingsOpen) updateSettingsInsideDrawer();
@@ -3824,26 +4229,32 @@
       updCard.append(updHead, updDesc, updSeg, updActionBtn);
       g5.appendChild(updCard);
 
-      settingsView.append(g1, g2, g3, g4, g5);
+      settingsView.append(g1, g2, g3, g4, gLang, g5);
 
       drawer.append(head, listView, settingsView);
       portalEl.appendChild(drawer);
       drawerEl = drawer;
       positionDrawerTop();
       drawerSlots = {
+        drawer,
         backBtn,
         titleIconSlot,
         titleText,
         settingsBtn,
+        expandBtn,
+        closeBtn,
         listView,
         settingsView,
+        scopeBar,
         scopeBtns,
         selectRow,
+        penPill,
         penDot,
         penLabel,
         clearBtn,
         kindBtns,
         colorChips,
+        colorChipLabels,
         search,
         body,
         batchBtn,
@@ -3851,13 +4262,25 @@
         expBtn,
         expLabel,
         setControls: {
+          modeLabelEl,
+          modeDescEl,
           autoBtn,
           manBtn,
+          colorLabelEl,
           setColorOpts,
+          setColorLabels,
+          brushLabelEl,
           setBrushCards,
+          setBrushNames,
+          setBrushSamples,
           applyAllBtn,
           quoteSyncRow,
+          quoteLabelEl,
+          quoteDescEl,
           quoteTrack,
+          langLabelEl,
+          langBtns,
+          updLabelEl,
           updVerBadge,
           updDesc,
           updModeBtns,
@@ -3869,52 +4292,100 @@
     function updateSettingsInsideDrawer() {
       const sc = drawerSlots?.setControls;
       if (!sc) return;
+      const L = tr();
+      sc.modeLabelEl.textContent = L.setModeLabel;
+      sc.modeDescEl.textContent = settings.autoHighlight ? L.setModeDescInstant : L.setModeDescClick;
+      sc.manBtn.textContent = L.modeClick;
+      sc.autoBtn.textContent = L.modeInstant;
       sc.autoBtn.setAttribute('data-active', settings.autoHighlight ? '1' : '0');
       sc.manBtn.setAttribute('data-active', !settings.autoHighlight ? '1' : '0');
+
+      sc.colorLabelEl.textContent = L.setColorLabel;
       for (const [cid, opt] of Object.entries(sc.setColorOpts)) {
         opt.setAttribute('data-active', settings.defaultColor === cid ? '1' : '0');
+        sc.setColorLabels[cid].textContent = colorLabel(cid);
       }
+
+      sc.brushLabelEl.textContent = L.setBrushLabel;
       for (const [bid, card] of Object.entries(sc.setBrushCards)) {
         card.setAttribute('data-active', settings.defaultStyle === bid ? '1' : '0');
+        sc.setBrushNames[bid].textContent = brushLabel(bid);
+        sc.setBrushSamples[bid].textContent = L.sampleText;
       }
-      sc.applyAllBtn.textContent = `将当前会话全部设为「${BRUSH_LABEL[settings.defaultStyle]}」`;
+      sc.applyAllBtn.textContent = L.applyAllBtn(brushLabel(settings.defaultStyle));
       sc.applyAllBtn.disabled = annotations.length === 0;
+
+      sc.quoteLabelEl.textContent = L.setQuoteLabel;
+      sc.quoteDescEl.textContent = L.setQuoteDesc;
       sc.quoteSyncRow.setAttribute('aria-checked', settings.syncNativeQuote ? 'true' : 'false');
       sc.quoteTrack.setAttribute('data-on', settings.syncNativeQuote ? '1' : '0');
-      for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
-        btn.setAttribute('data-active', (settings.updateMode || 'notify') === mid ? '1' : '0');
+
+      sc.langLabelEl.textContent = L.setLangLabel;
+      sc.langBtns.auto.textContent = L.langAuto;
+      sc.langBtns.zh.textContent = L.langZh;
+      sc.langBtns.en.textContent = L.langEn;
+      const langPref = settings.language || 'auto';
+      for (const [lid, btn] of Object.entries(sc.langBtns)) {
+        btn.setAttribute('data-active', langPref === lid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '1.9.0';
+
+      sc.updLabelEl.textContent = L.setUpdLabel;
+      sc.updModeBtns.auto.textContent = L.updAuto;
+      sc.updModeBtns.notify.textContent = L.updNotify;
+      sc.updModeBtns.off.textContent = L.updOff;
+      for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
+        btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
+      }
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.0.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
-      sc.updDesc.textContent =
-        updateStatus.message ||
-        (updateStatus.updateAvailable
-          ? `检测到官方 npm 新版本 v${updateStatus.latestVersion}（SHA-512 完整性校验），升级不丢失任何数据。`
-          : '数据与设置独立持久化在用户数据目录，升级或重装均不丢失。');
+      if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
+        sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
+      } else if (updateStatus.updateAvailable && updateStatus.latestVersion) {
+        sc.updDesc.textContent = L.updDescAvailable(updateStatus.latestVersion);
+      } else if (updateStatus.status === 'unpublished') {
+        sc.updDesc.textContent = L.updUnpublished;
+      } else if (updateStatus.status === 'preview') {
+        sc.updDesc.textContent = L.updPreviewMode;
+      } else if (updateStatus.error) {
+        sc.updDesc.textContent = L.updFailed(updateStatus.error);
+      } else if (updateStatus.status === 'up-to-date') {
+        sc.updDesc.textContent = L.updUpToDate(curVer);
+      } else {
+        sc.updDesc.textContent = L.updDescDefault;
+      }
       sc.updActionBtn.disabled = updateBusy;
       sc.updActionBtn.textContent = updateBusy
-        ? '处理中…'
+        ? L.updBusy
         : updateStatus.updateAvailable
-          ? `立即更新至 v${updateStatus.latestVersion}`
-          : '检查更新';
+          ? L.updNow(updateStatus.latestVersion)
+          : L.updCheck;
     }
 
     function updateDrawer() {
       if (!portalEl || !drawerOpen) return;
       ensureDrawerShell();
       positionDrawerTop();
+      const L = tr();
       const s = drawerSlots;
       const isConvScope = activeScope === 'conv';
       const unresolvedCount = annotations.filter((a) => !a.resolved).length;
       const resolvedCount = annotations.length - unresolvedCount;
 
+      s.drawer.setAttribute('aria-label', L.drawerAria);
+      s.backBtn.title = L.drawerBack;
+      s.settingsBtn.title = L.drawerSettingsTitle;
+      s.expandBtn.title = L.drawerExpandTitle;
+      s.closeBtn.title = L.closeEsc;
+
       s.backBtn.style.display = drawerSettingsOpen ? 'inline-flex' : 'none';
       s.titleIconSlot.style.display = drawerSettingsOpen ? 'none' : 'inline-flex';
       s.titleText.textContent = drawerSettingsOpen
-        ? '标记设置'
+        ? L.drawerTitleSettings
         : isConvScope
-          ? `对话标记 (${annotations.length})`
-          : `全部标记 (${scopedHits.length})`;
+          ? L.drawerTitleConv(annotations.length)
+          : activeScope === 'project'
+            ? L.drawerTitleProject(scopedHits.length)
+            : L.drawerTitleAll(scopedHits.length);
       s.settingsBtn.setAttribute('data-active', drawerSettingsOpen ? '1' : '0');
 
       if (drawerSettingsOpen) {
@@ -3927,9 +4398,13 @@
       s.settingsView.style.display = 'none';
       s.listView.style.display = 'flex';
 
+      s.scopeBar.setAttribute('aria-label', L.scopeAria);
+      s.scopeBtns.conv.textContent = L.scopeConv;
+      s.scopeBtns.project.textContent = L.scopeProject;
+      s.scopeBtns.all.textContent = L.scopeAll;
       for (const [id, btn] of Object.entries(s.scopeBtns)) {
         btn.setAttribute('data-active', activeScope === id ? '1' : '0');
-        if (id === 'project' && currentProjectName) btn.title = `当前项目：${currentProjectName}`;
+        btn.title = id === 'project' && currentProjectName ? L.scopeProjectTip(currentProjectName) : '';
       }
 
       // Progressive selects (hidden in conv scope)
@@ -3939,8 +4414,8 @@
       } else {
         s.selectRow.style.display = 'flex';
         if (activeScope === 'all') {
-          const projSel = el('select', { class: 'ag-ann-select', 'aria-label': '筛选项目' });
-          projSel.appendChild(el('option', { value: '' }, `全部项目 (${projectsTree.projects.length})`));
+          const projSel = el('select', { class: 'ag-ann-select', 'aria-label': L.projFilterAria });
+          projSel.appendChild(el('option', { value: '' }, L.allProjectsOpt(projectsTree.projects.length)));
           for (const p of projectsTree.projects) {
             const opt = el('option', { value: p.projectId }, `${p.projectName} (${p.annotationCount})`);
             if (p.projectId === selectedProjectId) opt.selected = true;
@@ -3964,8 +4439,8 @@
           }
           for (const c of p.conversations) convOptions.push(c);
         }
-        const convSel = el('select', { class: 'ag-ann-select', 'aria-label': '筛选会话' });
-        convSel.appendChild(el('option', { value: '' }, `全部会话 (${convOptions.length})`));
+        const convSel = el('select', { class: 'ag-ann-select', 'aria-label': L.convFilterAria });
+        convSel.appendChild(el('option', { value: '' }, L.allConvsOpt(convOptions.length)));
         for (const c of convOptions) {
           const opt = el('option', { value: c.conversationId }, `${c.conversationTitle} (${c.annotationCount})`);
           if (c.conversationId === selectedConversationId) opt.selected = true;
@@ -3979,29 +4454,36 @@
       }
 
       // Persistent Subbar in-place update (ZERO button detachment!)
+      s.penPill.title = L.penPillTitle;
       s.penDot.setAttribute('data-color', settings.defaultColor);
       s.penLabel.textContent = settings.autoHighlight
-        ? `划过高亮 · ${BRUSH_LABEL[settings.defaultStyle]}`
-        : `点标高亮 · ${BRUSH_LABEL[settings.defaultStyle]}`;
+        ? L.subbarInstant(brushLabel(settings.defaultStyle))
+        : L.subbarClick(brushLabel(settings.defaultStyle));
+      s.clearBtn.title = L.clearDoneTitle;
       if (isConvScope && resolvedCount > 0) {
-        s.clearBtn.textContent = `清理已解决 (${resolvedCount})`;
+        s.clearBtn.textContent = L.clearDoneBtn(resolvedCount);
         s.clearBtn.style.display = 'inline-flex';
       } else {
         s.clearBtn.style.display = 'none';
       }
 
       // Tabs & Color chips (in-place attribute update = ZERO jitter!)
+      s.kindBtns.all.textContent = L.tabAll;
+      s.kindBtns.comments.textContent = L.tabComments;
+      s.kindBtns.highlights.textContent = L.tabHighlights;
+      s.kindBtns.unresolved.textContent = isConvScope && unresolvedCount > 0 ? L.tabOpenN(unresolvedCount) : L.tabOpen;
       s.kindBtns.all.setAttribute('data-active', activeKind === 'all' ? '1' : '0');
       s.kindBtns.comments.setAttribute('data-active', activeKind === 'comments' ? '1' : '0');
       s.kindBtns.highlights.setAttribute('data-active', activeKind === 'highlights' ? '1' : '0');
       s.kindBtns.unresolved.setAttribute('data-active', activeKind === 'unresolved' ? '1' : '0');
-      s.kindBtns.unresolved.textContent = isConvScope && unresolvedCount > 0 ? `待处理 ${unresolvedCount}` : '待处理';
 
+      s.colorChips[''].textContent = L.chipAll;
       for (const [cid, chip] of Object.entries(s.colorChips)) {
         chip.setAttribute('data-active', activeColorFilter === cid ? '1' : '0');
+        if (cid && s.colorChipLabels[cid]) s.colorChipLabels[cid].textContent = colorLabel(cid);
       }
 
-      s.search.placeholder = isConvScope ? '筛选本会话高亮或评论…' : '按关键词搜索高亮原文或评论…';
+      s.search.placeholder = isConvScope ? L.searchConvPh : L.searchGlobalPh;
       if (s.search.value !== searchQuery) s.search.value = searchQuery;
 
       // Update list body while preserving scrollTop!
@@ -4014,12 +4496,12 @@
             'div',
             { class: 'ag-ann-empty' },
             !isConvScope
-              ? '当前项目或筛选条件下暂无标记。'
+              ? L.emptyScoped
               : searchQuery.trim()
-                ? '没有匹配该关键词的标记。'
+                ? L.emptySearch
                 : settings.autoHighlight
-                  ? `在聊天正文中划选任意文字，将直接用「${BRUSH_LABEL[settings.defaultStyle]}」高亮。\n点击高亮区域可切换颜色、笔刷或写评论。`
-                  : `划选文字后点击右上角迷你标记钮即可用「${BRUSH_LABEL[settings.defaultStyle]}」高亮（也可按 1~4 上色、C 写评论）；日常双击与复制零干扰。`
+                  ? L.emptyInstantMode(brushLabel(settings.defaultStyle))
+                  : L.emptyClickMode(brushLabel(settings.defaultStyle))
           )
         );
       } else {
@@ -4031,9 +4513,10 @@
       s.body.scrollTop = prevScroll;
 
       // Persistent Footer buttons in-place update (ZERO inner DOM wipe!)
-      s.batchLabel.textContent = `引用给 Agent (${list.length})`;
+      s.batchBtn.title = L.batchBtnTitle;
+      s.batchLabel.textContent = L.btnQuoteBatch(list.length);
       s.batchBtn.disabled = list.length === 0;
-      s.expLabel.textContent = isConvScope ? '复制 MD' : '导出汇总';
+      s.expLabel.textContent = isConvScope ? L.btnCopyMd : L.btnExportMd;
       s.expBtn.disabled = list.length === 0;
     }
 
@@ -4053,7 +4536,8 @@
     // ==================== PERSISTENT ZERO-JITTER WIDE HUB ====================
     function ensureHubShell() {
       if (hubBackdropEl && hubSlots) return;
-      const backdrop = el('div', { class: 'ag-ann-hub-backdrop ag-ann-enter', role: 'dialog', 'aria-modal': 'true', 'aria-label': '高亮与评论总览' });
+      const L = tr();
+      const backdrop = el('div', { class: 'ag-ann-hub-backdrop ag-ann-enter', role: 'dialog', 'aria-modal': 'true', 'aria-label': L.hubTitle });
       backdrop.addEventListener('animationend', () => backdrop.classList.remove('ag-ann-enter'), { once: true });
       backdrop.addEventListener('mousedown', (ev) => {
         if (ev.target === backdrop) closeWideHub();
@@ -4063,28 +4547,29 @@
       const top = el('div', { class: 'ag-ann-hub-top' });
       const titleWrap = el('div', { class: 'ag-ann-hub-title' });
       titleWrap.appendChild(svgIcon('bookmark', 16));
-      titleWrap.appendChild(el('span', null, '高亮与评论总览'));
+      const titleText = el('span', null, L.hubTitle);
+      titleWrap.appendChild(titleText);
       const statsSpan = el('span', { class: 'ag-ann-hub-stats' }, '');
       titleWrap.appendChild(statsSpan);
-      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '关闭 (Esc)' });
+      const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.closeEsc });
       closeBtn.appendChild(svgIcon('close', 15));
       closeBtn.addEventListener('click', closeWideHub);
       top.append(titleWrap, closeBtn);
 
       const body = el('div', { class: 'ag-ann-hub-body' });
-      const nav = el('nav', { class: 'ag-ann-hub-nav', 'aria-label': '项目与会话筛选' });
+      const nav = el('nav', { class: 'ag-ann-hub-nav', 'aria-label': L.hubNavAria });
       const main = el('div', { class: 'ag-ann-hub-main' });
 
       const bar = el('div', { class: 'ag-ann-hub-toolbar' });
       const tabs = el('div', { class: 'ag-ann-tabs', role: 'tablist' });
       const kindBtns = {};
       for (const td of [
-        { id: 'all', label: '全部' },
-        { id: 'comments', label: '有评论' },
-        { id: 'highlights', label: '仅高亮' },
-        { id: 'unresolved', label: '待处理' },
+        { id: 'all', text: L.tabAll },
+        { id: 'comments', text: L.tabComments },
+        { id: 'highlights', text: L.tabHighlights },
+        { id: 'unresolved', text: L.tabOpen },
       ]) {
-        const tb = el('button', { type: 'button', class: 'ag-ann-tab' }, td.label);
+        const tb = el('button', { type: 'button', class: 'ag-ann-tab' }, td.text);
         tb.addEventListener('click', async () => {
           activeKind = td.id;
           await loadScopedData();
@@ -4094,7 +4579,7 @@
         tabs.appendChild(tb);
       }
 
-      const search = el('input', { type: 'search', class: 'ag-ann-search', placeholder: '搜索原文或评论…' });
+      const search = el('input', { type: 'search', class: 'ag-ann-search', placeholder: L.searchGlobalPh });
       search.addEventListener('input', async (ev) => {
         searchQuery = ev.target.value;
         await loadScopedData();
@@ -4108,7 +4593,8 @@
       const cRow = el('div', { class: 'ag-ann-filter-row' });
       cRow.style.padding = '8px 16px 2px';
       const colorChips = {};
-      const cAll = el('button', { type: 'button', class: 'ag-ann-chip' }, '全部色');
+      const colorChipLabels = {};
+      const cAll = el('button', { type: 'button', class: 'ag-ann-chip' }, L.chipAllShort);
       cAll.addEventListener('click', async () => {
         activeColorFilter = '';
         await loadScopedData();
@@ -4118,14 +4604,15 @@
       cRow.appendChild(cAll);
       for (const c of COLORS) {
         const chip = el('button', { type: 'button', class: 'ag-ann-chip' });
-        chip.appendChild(el('span', { class: 'ag-ann-margin-dot', 'data-color': c.id }));
-        chip.appendChild(el('span', null, c.label));
+        const cSpan = el('span', null, colorLabel(c.id));
+        chip.append(el('span', { class: 'ag-ann-margin-dot', 'data-color': c.id }), cSpan);
         chip.addEventListener('click', async () => {
           activeColorFilter = activeColorFilter === c.id ? '' : c.id;
           await loadScopedData();
           updateWideHub();
         });
         colorChips[c.id] = chip;
+        colorChipLabels[c.id] = cSpan;
         cRow.appendChild(chip);
       }
 
@@ -4137,22 +4624,27 @@
       portalEl.appendChild(backdrop);
 
       hubBackdropEl = backdrop;
-      hubSlots = { statsSpan, nav, kindBtns, search, expBtn, sendBtn, colorChips, listEl };
+      hubSlots = { backdrop, titleText, statsSpan, closeBtn, nav, kindBtns, search, expBtn, sendBtn, colorChips, colorChipLabels, listEl };
     }
 
     function updateWideHub() {
       if (!portalEl || !hubOpen) return;
       ensureHubShell();
+      const L = tr();
       const s = hubSlots;
       const totals = projectsTree.totals || { annotationCount: 0, commentCount: 0, unresolvedCount: 0 };
-      s.statsSpan.textContent = `${totals.annotationCount} 标记 · ${totals.commentCount} 评论 · ${totals.unresolvedCount} 待处理`;
+      s.backdrop.setAttribute('aria-label', L.hubTitle);
+      s.titleText.textContent = L.hubTitle;
+      s.closeBtn.title = L.closeEsc;
+      s.nav.setAttribute('aria-label', L.hubNavAria);
+      s.statsSpan.textContent = L.hubStats(totals.annotationCount, totals.commentCount, totals.unresolvedCount);
 
       const prevNavScroll = s.nav.scrollTop;
       s.nav.textContent = '';
 
       const isAllSelected = activeScope === 'all' && !selectedProjectId && !selectedConversationId;
       const allBtn = el('button', { type: 'button', class: 'ag-ann-nav-item', 'data-active': isAllSelected ? '1' : '0' });
-      allBtn.appendChild(el('span', { class: 'ag-ann-nav-label' }, '全部标记'));
+      allBtn.appendChild(el('span', { class: 'ag-ann-nav-label' }, L.hubAll));
       allBtn.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(totals.annotationCount)));
       allBtn.addEventListener('click', async () => {
         activeScope = 'all';
@@ -4167,8 +4659,8 @@
         const isCurSelected = activeScope === 'conv' || selectedConversationId === currentConvId;
         const curBtn = el('button', { type: 'button', class: 'ag-ann-nav-item', 'data-active': isCurSelected ? '1' : '0' });
         const lbl = el('span', { class: 'ag-ann-nav-label' });
-        lbl.appendChild(el('span', { class: 'ag-ann-cur-tag' }, '当前'));
-        lbl.appendChild(el('span', null, getConversationTitle() || '当前会话'));
+        lbl.appendChild(el('span', { class: 'ag-ann-cur-tag' }, L.hubNowTag));
+        lbl.appendChild(el('span', null, getConversationTitle() || L.hubCurrentConv));
         curBtn.appendChild(lbl);
         curBtn.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(annotations.length)));
         curBtn.addEventListener('click', async () => {
@@ -4182,7 +4674,7 @@
       }
 
       if (projectsTree.projects.length > 0) {
-        s.nav.appendChild(el('div', { class: 'ag-ann-nav-section' }, 'Projects & 会话'));
+        s.nav.appendChild(el('div', { class: 'ag-ann-nav-section' }, L.hubProjectsSec));
         for (const p of projectsTree.projects) {
           const projActive = activeScope !== 'conv' && selectedProjectId === p.projectId && !selectedConversationId;
           const pBtn = el('button', { type: 'button', class: 'ag-ann-nav-item', 'data-active': projActive ? '1' : '0' });
@@ -4209,7 +4701,7 @@
               'data-active': cActive ? '1' : '0',
             });
             const cLbl = el('span', { class: 'ag-ann-nav-label', title: c.conversationTitle });
-            if (c.conversationId === currentConvId) cLbl.appendChild(el('span', { class: 'ag-ann-cur-tag' }, '当前'));
+            if (c.conversationId === currentConvId) cLbl.appendChild(el('span', { class: 'ag-ann-cur-tag' }, L.hubNowTag));
             cLbl.appendChild(el('span', null, c.conversationTitle));
             cBtn.appendChild(cLbl);
             cBtn.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(c.annotationCount)));
@@ -4226,24 +4718,31 @@
       }
       s.nav.scrollTop = prevNavScroll;
 
+      s.kindBtns.all.textContent = L.tabAll;
+      s.kindBtns.comments.textContent = L.tabComments;
+      s.kindBtns.highlights.textContent = L.tabHighlights;
+      s.kindBtns.unresolved.textContent = L.tabOpen;
       for (const [id, tb] of Object.entries(s.kindBtns)) {
         tb.setAttribute('data-active', activeKind === id ? '1' : '0');
       }
+      s.colorChips[''].textContent = L.chipAllShort;
       for (const [cid, chip] of Object.entries(s.colorChips)) {
         chip.setAttribute('data-active', activeColorFilter === cid ? '1' : '0');
+        if (cid && s.colorChipLabels[cid]) s.colorChipLabels[cid].textContent = colorLabel(cid);
       }
+      s.search.placeholder = L.searchGlobalPh;
       if (s.search.value !== searchQuery) s.search.value = searchQuery;
 
       const list = activeScope === 'conv' ? getFilteredLocalAnnotations() : scopedHits;
       s.expBtn.textContent = '';
       s.expBtn.appendChild(svgIcon('copy', 12));
-      s.expBtn.appendChild(el('span', null, `导出 MD (${list.length})`));
+      s.expBtn.appendChild(el('span', null, L.btnExportMdN(list.length)));
       s.expBtn.disabled = list.length === 0;
       s.expBtn.onclick = () => copyScopedMarkdown(getEffectiveQueryParams());
 
       s.sendBtn.textContent = '';
       s.sendBtn.appendChild(svgIcon('send', 12));
-      s.sendBtn.appendChild(el('span', null, `引用给 Agent (${list.length})`));
+      s.sendBtn.appendChild(el('span', null, L.btnQuoteBatch(list.length)));
       s.sendBtn.disabled = list.length === 0;
       s.sendBtn.onclick = () => {
         closeWideHub();
@@ -4253,7 +4752,7 @@
       const prevListScroll = s.listEl.scrollTop;
       s.listEl.textContent = '';
       if (list.length === 0) {
-        s.listEl.appendChild(el('div', { class: 'ag-ann-empty' }, '当前筛选下没有匹配的高亮或评论。'));
+        s.listEl.appendChild(el('div', { class: 'ag-ann-empty' }, L.emptyScoped));
       } else {
         renderGroupedCards(s.listEl, list, {
           groupByConv: activeScope !== 'conv' && !selectedConversationId,
@@ -4375,8 +4874,8 @@
       const pillText = extractQuotePillContent(pillEl);
       if (!pillText || pillText.length < 2) return;
 
-      // Strip legacy `[重点]\n` prefix and optional fenced code wrapper so both old & code pills jump cleanly!
-      let cleaned = pillText.replace(/^\[(?:重点|确认|待查|问题)(?:\s*·[^\]]+)?\]\s*\n?/, '').trim();
+      // Strip legacy `[重点]` / `[Key]` prefix and optional fenced code wrapper so both old & code pills jump cleanly!
+      let cleaned = pillText.replace(/^\[(?:重点|确认|待查|问题|Key|OK|Check|Issue)(?:\s*·[^\]]+)?\]\s*\n?/, '').trim();
       cleaned = cleaned.replace(/^```[a-zA-Z0-9_+-]*\n([\s\S]*?)\n```$/, '$1').trim();
       if (!cleaned) return;
 
@@ -4946,7 +5445,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '1.9.0',
+      version: BOOT.version || '2.0.0',
       destroy,
       syncConversation,
       reanchorAll,
@@ -4972,6 +5471,7 @@
         activeKind,
         activeHoverId,
         lastCancelReason,
+        language: langCode(),
         settings: { ...settings },
       }),
       _onRpcResponse: rpc.onResponse,

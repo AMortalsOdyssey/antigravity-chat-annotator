@@ -5,10 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildClientBundle } from '../src/injector.mjs';
+import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
 test('reuses native Lexical Quote pills (contextScopeItemMention), supports batch send, and mirrors native Quote ⌘L clicks in Chromium', async () => {
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (!fs.existsSync(chrome)) {
+  const chrome = findChromeExecutable();
+  if (!chrome) {
     return; // Skip Chromium check if Chrome is not installed
   }
 
@@ -223,7 +224,7 @@ test('reuses native Lexical Quote pills (contextScopeItemMention), supports batc
   const dumpOut = await new Promise((resolve, reject) => {
     const child = spawn(
       chrome,
-      ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3000', '--dump-dom', `file://${htmlPath}`],
+      ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3000', '--dump-dom', toFileUrl(htmlPath)],
       { stdio: ['ignore', 'pipe', 'pipe'] }
     );
     let out = '';
@@ -235,7 +236,7 @@ test('reuses native Lexical Quote pills (contextScopeItemMention), supports batc
   await new Promise((resolve, reject) => {
     const child = spawn(
       chrome,
-      ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3000', `--screenshot=${pngPath}`, `file://${htmlPath}`],
+      ['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3000', `--screenshot=${pngPath}`, toFileUrl(htmlPath)],
       { stdio: ['ignore', 'pipe', 'pipe'] }
     );
     child.on('error', reject);

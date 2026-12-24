@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildClientBundle } from '../src/injector.mjs';
+import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = findChromeExecutable();
 const SCRATCH = process.env.CHAT_ANNOTATOR_SCREENSHOT_DIR || path.join(os.tmpdir(), 'chat-annotator-qa');
 
 function runChrome(args) {
@@ -22,7 +23,7 @@ function runChrome(args) {
 }
 
 test('v1.7.0 functional acceptance: marker default, refined watercolor, hover emphasis + tiny × quick-delete + D/Backspace shortcut, zero-jitter Drawer/Hub & Quote jump fix', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const bundle = buildClientBundle();
   const htmlPath = path.join(SCRATCH, 'v17-functional.html');
@@ -417,7 +418,7 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
 </html>`;
 
   fs.writeFileSync(htmlPath, html, 'utf8');
-  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=8500', '--dump-dom', `file://${htmlPath}`]);
+  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=8500', '--dump-dom', toFileUrl(htmlPath)]);
   const m = dump.stdout.match(/<title>V17_FUNC_OK:([^<]+)<\/title>/);
   assert.ok(m, 'v1.7.0 functional report missing');
   const r = JSON.parse(m[1]);
@@ -476,7 +477,7 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
 });
 
 test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across bold+math + hovered tiny × delete pill) & Dark mode (soft watercolor + Drawer ⚙ Settings with marker default)', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const bundle = buildClientBundle();
   const htmlPath = path.join(SCRATCH, 'v17-visual.html');
@@ -558,6 +559,12 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
         s.addRange(range);
         p1.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
         await new Promise(r => setTimeout(r, 120));
+      } else if ('${openMode}' === 'settings-en') {
+        window.__agChatAnnotator.updateSettings({ language: 'en' });
+        window.__agChatAnnotator.toggleDrawer(true);
+        await new Promise(r => setTimeout(r, 60));
+        document.querySelector('.ag-ann-drawer-head-acts button[title*="Settings"]')?.click();
+        await new Promise(r => setTimeout(r, 80));
       } else {
         window.__agChatAnnotator.toggleDrawer(true);
         await new Promise(r => setTimeout(r, 60));
@@ -570,6 +577,10 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
         quickMarkVisible: Boolean(document.querySelector('.ag-ann-quick-mark')),
         hoverHlActive: CSS.highlights.has('ag-ann-hl-hover'),
         settingsOpen: Boolean(document.querySelector('.ag-ann-settings') && getComputedStyle(document.querySelector('.ag-ann-settings')).display !== 'none'),
+        lang: window.__agChatAnnotator.getState().language,
+        drawerTitle: document.querySelector('.ag-ann-drawer-title')?.textContent?.trim() || '',
+        fabText: document.querySelector('.ag-ann-fab')?.textContent?.trim() || '',
+        updateMode: window.__agChatAnnotator.getState().settings.updateMode,
         docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
       });
     })();
@@ -580,8 +591,8 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
 
   const pngQuickMark = path.join(SCRATCH, 'v19-quick-mark-light.png');
   fs.writeFileSync(htmlPath, makeVisualPage('light', 'quick-mark'), 'utf8');
-  const d0 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngQuickMark}`, `file://${htmlPath}`]);
+  const d0 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngQuickMark}`, toFileUrl(htmlPath)]);
   const m0 = d0.stdout.match(/<title>VIS17_OK:([^<]+)<\/title>/);
   assert.ok(m0, 'Quick-Mark visual QA report missing');
   const r0 = JSON.parse(m0[1]);
@@ -589,8 +600,8 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
   assert.equal(r0.docOverflowX, 0);
 
   fs.writeFileSync(htmlPath, makeVisualPage('light', 'hover-del'), 'utf8');
-  const d1 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngLight}`, `file://${htmlPath}`]);
+  const d1 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngLight}`, toFileUrl(htmlPath)]);
   const m1 = d1.stdout.match(/<title>VIS17_OK:([^<]+)<\/title>/);
   assert.ok(m1, 'Light visual QA report missing');
   const r1 = JSON.parse(m1[1]);
@@ -600,18 +611,33 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
   assert.equal(r1.docOverflowX, 0);
 
   fs.writeFileSync(htmlPath, makeVisualPage('dark', 'settings'), 'utf8');
-  const d2 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngDark}`, `file://${htmlPath}`]);
+  const d2 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngDark}`, toFileUrl(htmlPath)]);
   const m2 = d2.stdout.match(/<title>VIS17_OK:([^<]+)<\/title>/);
   assert.ok(m2, 'Dark visual QA report missing');
   const r2 = JSON.parse(m2[1]);
   assert.ok(r2.paintPaths >= 4);
   assert.equal(r2.settingsOpen, true);
+  assert.equal(r2.updateMode, 'auto', 'default updateMode in Settings must be auto');
   assert.equal(r2.docOverflowX, 0);
+
+  // v2.0.0 English i18n Settings verification & visual QA screenshot
+  const pngEnDark = path.join(SCRATCH, 'v20-settings-en-dark.png');
+  fs.writeFileSync(htmlPath, makeVisualPage('dark', 'settings-en'), 'utf8');
+  const d3 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngEnDark}`, toFileUrl(htmlPath)]);
+  const m3 = d3.stdout.match(/<title>VIS17_OK:([^<]+)<\/title>/);
+  assert.ok(m3, 'English Settings visual QA report missing');
+  const r3 = JSON.parse(m3[1]);
+  assert.equal(r3.lang, 'en');
+  assert.equal(r3.settingsOpen, true);
+  assert.equal(r3.drawerTitle, 'Settings');
+  assert.ok(r3.fabText.includes('Notes'), `FAB should translate to Notes in EN mode (got ${r3.fabText})`);
+  assert.equal(r3.docOverflowX, 0);
 });
 
 test('v1.7.3 Drawer button reliability acceptance: clears 42px titlebar, elementFromPoint hits every button edge-to-edge, persistent Settings/Footer/Subbar DOM nodes, and full-row switch', async () => {
-  if (!fs.existsSync(CHROME)) return;
+  if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });
   const bundle = buildClientBundle();
   const htmlPath = path.join(SCRATCH, 'v173-drawer-hit.html');
@@ -753,8 +779,8 @@ test('v1.7.3 Drawer button reliability acceptance: clears 42px titlebar, element
 </html>`;
 
   fs.writeFileSync(htmlPath, html, 'utf8');
-  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', `file://${htmlPath}`]);
-  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4000', `--screenshot=${pngDrawerList}`, `file://${htmlPath}`]);
+  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', toFileUrl(htmlPath)]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=4000', `--screenshot=${pngDrawerList}`, toFileUrl(htmlPath)]);
   const m = dump.stdout.match(/<title>V173_HIT_OK:([^<]+)<\/title>/);
   assert.ok(m, 'v1.7.3 Drawer hit test report missing');
   const r = JSON.parse(m[1]);

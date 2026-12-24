@@ -52,11 +52,15 @@ export function installPlugin({ sourceDir = SOURCE_ROOT, targetDir = resolvePlug
     }
   }
 
-  const mcpSh = path.join(dst, 'bin', 'run-mcp.sh');
-  if (fs.existsSync(mcpSh)) {
-    try {
-      fs.chmodSync(mcpSh, 0o755);
-    } catch {}
+  if (process.platform !== 'win32') {
+    for (const relExec of ['bin/run-mcp.sh', 'bin/cli.mjs']) {
+      const fp = path.join(dst, relExec);
+      if (fs.existsSync(fp)) {
+        try {
+          fs.chmodSync(fp, 0o755);
+        } catch {}
+      }
+    }
   }
 
   const plugin = JSON.parse(fs.readFileSync(path.join(dst, 'plugin.json'), 'utf8'));
