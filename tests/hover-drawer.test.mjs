@@ -243,3 +243,190 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
     assert.ok(fs.existsSync(shot) && fs.statSync(shot).size > 12000, `${theme} visual QA screenshot must be generated`);
   }
 });
+
+test('Chromium E2E + visual QA: split-pane Drawer anchors strictly inside active Left / Narrow / Vertical split pane and adapts width without overflowing into neighbor pane', async () => {
+  if (!CHROME) return;
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  const bundle = buildClientBundle();
+
+  const splitDb = {
+    'conv-left': {
+      conversationId: 'conv-left',
+      conversationTitle: '左分屏对话',
+      projectId: 'proj-split',
+      projectName: 'SplitLab',
+      archived: false,
+      hostStatus: 'active',
+      updatedAt: '2026-12-24T09:20:00.000Z',
+      annotations: [
+        {
+          id: 'ann_l1',
+          color: 'coral',
+          style: 'marker',
+          anchor: { exact: '左分屏核心结论', prefix: '', suffix: '', textOffset: 0 },
+          comments: [{ id: 'cl1', body: '左分屏评论', author: 'user', createdAt: '2026-12-24T09:21:00.000Z' }],
+          resolved: false,
+          createdAt: '2026-12-24T09:20:00.000Z',
+        },
+      ],
+    },
+    'conv-right': {
+      conversationId: 'conv-right',
+      conversationTitle: '右分屏对话',
+      projectId: 'proj-split',
+      projectName: 'SplitLab',
+      archived: false,
+      hostStatus: 'active',
+      updatedAt: '2026-12-24T09:22:00.000Z',
+      annotations: [
+        {
+          id: 'ann_r1',
+          color: 'cobalt',
+          style: 'marker',
+          anchor: { exact: '右分屏核心结论', prefix: '', suffix: '', textOffset: 0 },
+          comments: [],
+          resolved: false,
+          createdAt: '2026-12-24T09:22:00.000Z',
+        },
+      ],
+    },
+  };
+
+  function makeSplitPage({ leftWidth = 520, vertical = false, theme = 'light', interactive = true } = {}) {
+    const isDark = theme === 'dark';
+    return `<!doctype html>
+<html class="${isDark ? 'dark' : ''}">
+<head><meta charset="utf-8" />
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: ${isDark ? '#14161c' : '#ffffff'}; color: ${isDark ? '#f3f4f6' : '#18181b'}; }
+  .shell { display: flex; height: 100vh; }
+  aside.sb { width: 220px; flex-shrink: 0; border-right: 1px solid ${isDark ? '#272a34' : '#e5e7eb'}; padding: 14px; font-size: 13px; }
+  [data-split-root] { flex: 1; display: flex; flex-direction: ${vertical ? 'column' : 'row'}; min-width: 0; min-height: 0; }
+  .pane-a { ${vertical ? 'height: 410px; flex-shrink: 0; border-bottom: 1px solid ' + (isDark ? '#272a34' : '#e5e7eb') + ';' : `width: ${leftWidth}px; flex-shrink: 0; border-right: 1px solid ` + (isDark ? '#272a34' : '#e5e7eb') + ';'} display: flex; }
+  .pane-b { flex: 1; display: flex; min-width: 0; min-height: 0; }
+  [data-testid="conversation-view"] { flex: 1; padding: 54px 28px; overflow-y: auto; min-width: 0; }
+</style>
+</head>
+<body class="${isDark ? 'dark' : ''}">
+<div class="shell">
+  <aside class="sb">
+    <div data-testid="conversation-row-sidebar" data-cascade-id="conv-left">左分屏对话</div>
+    <div data-testid="conversation-row-sidebar" data-cascade-id="conv-right">右分屏对话</div>
+  </aside>
+  <div data-split-root>
+    <div data-tiling-pane data-focused="true" class="pane-a">
+      <main data-testid="conversation-view" data-cascade-id="conv-left">
+        <h3>左分屏对话</h3>
+        <p>左分屏核心结论：抽屉应当就地展开在左分屏范围内。</p>
+      </main>
+    </div>
+    <div data-tiling-pane data-focused="false" class="pane-b">
+      <main data-testid="conversation-view" data-cascade-id="conv-right">
+        <h3>右分屏对话</h3>
+        <p>右分屏核心结论：不能被左分屏的抽屉越界盖住。</p>
+      </main>
+    </div>
+  </div>
+</div>
+<pre id="result"></pre>
+<script>
+  localStorage.clear();
+  localStorage.setItem('ag_chat_annotator_fallback_v1', ${JSON.stringify(JSON.stringify(splitDb))});
+  ${bundle}
+  (async function run() {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await wait(140);
+    const leftConv = document.querySelector('[data-cascade-id="conv-left"][data-testid="conversation-view"]');
+    const rightConv = document.querySelector('[data-cascade-id="conv-right"][data-testid="conversation-view"]');
+    const fab = document.querySelector('.ag-ann-fab');
+    const fr = fab.getBoundingClientRect();
+
+    // Hover FAB in Left/Top active pane
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: fr.left + 12, clientY: fr.top + 12 }));
+    await wait(${interactive ? 600 : 800});
+    const drawer = document.querySelector('.ag-ann-drawer');
+    const lr = leftConv.getBoundingClientRect();
+    const rr = rightConv.getBoundingClientRect();
+    const drA = drawer.getBoundingClientRect();
+    const compactA = drawer.getAttribute('data-compact');
+    const drawerInsidePaneA =
+      drA.left >= lr.left &&
+      drA.right <= lr.right + 1 &&
+      drA.top >= lr.top &&
+      drA.bottom <= lr.bottom + 1;
+    const fabInsideDrawerA =
+      fr.left >= drA.left && fr.right <= drA.right + 4 && fr.top >= drA.top && fr.bottom <= drA.bottom;
+
+    ${
+      interactive
+        ? `
+    // Switch active pane to Right/Bottom pane by mousedown + hover FAB -> drawer must move into Right/Bottom pane!
+    window.__agChatAnnotator.toggleDrawer(false);
+    await wait(60);
+    rightConv.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: rr.left + 40, clientY: rr.top + 80 }));
+    await wait(80);
+    const frB = fab.getBoundingClientRect();
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: frB.left + 12, clientY: frB.top + 12 }));
+    await wait(600);
+    const drB = drawer.getBoundingClientRect();
+    const drawerInsidePaneB =
+      drB.left >= rr.left &&
+      drB.right <= rr.right + 1 &&
+      drB.top >= rr.top &&
+      drB.bottom <= rr.bottom + 1;
+    const docOverflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+    document.getElementById('result').textContent = JSON.stringify({
+      drawerInsidePaneA,
+      fabInsideDrawerA,
+      drawerInsidePaneB,
+      compactA,
+      widthA: Math.round(drA.width),
+      widthB: Math.round(drB.width),
+      docOverflowX,
+    });
+    `
+        : ''
+    }
+  })();
+</script>
+</body>
+</html>`;
+  }
+
+  // 1. Horizontal Split (medium 520px Left Pane + 620px Right Pane)
+  const hPath = path.join(SCRATCH, 'v253-split-horiz.html');
+  fs.writeFileSync(hPath, makeSplitPage({ leftWidth: 520, vertical: false, theme: 'light', interactive: true }));
+  const hRes = JSON.parse(runHeadless(hPath).match(/<pre id="result">([\s\S]*?)<\/pre>/)[1].replace(/&quot;/g, '"'));
+  assert.equal(hRes.drawerInsidePaneA, true, 'Drawer must unfold strictly inside active Left Pane');
+  assert.equal(hRes.fabInsideDrawerA, true, 'Left Pane FAB must sit inside unfolded Left Pane Drawer');
+  assert.equal(hRes.drawerInsidePaneB, true, 'Switching to Right Pane must unfold Drawer inside Right Pane');
+  assert.ok(hRes.widthA <= 332 && hRes.widthA >= 288, `medium 520px pane should adapt drawer width smoothly (got ${hRes.widthA})`);
+  assert.equal(hRes.compactA, '1', 'narrow/medium <=332px adapted drawer should enable compact mode');
+  assert.equal(hRes.docOverflowX, 0, 'zero horizontal overflow');
+
+  // 2. Narrow 340px Left Split Pane (adaptive compact width)
+  const nPath = path.join(SCRATCH, 'v253-split-narrow.html');
+  fs.writeFileSync(nPath, makeSplitPage({ leftWidth: 340, vertical: false, theme: 'light', interactive: true }));
+  const nRes = JSON.parse(runHeadless(nPath).match(/<pre id="result">([\s\S]*?)<\/pre>/)[1].replace(/&quot;/g, '"'));
+  assert.equal(nRes.drawerInsidePaneA, true, 'Drawer must stay strictly inside 340px narrow Left Pane');
+  assert.ok(nRes.widthA <= 320 && nRes.widthA >= 260, `340px pane drawer width should adapt cleanly (got ${nRes.widthA})`);
+  assert.equal(nRes.compactA, '1');
+  assert.equal(nRes.docOverflowX, 0);
+
+  // 3. Vertical Split (410px Top Pane + 430px Bottom Pane)
+  const vPath = path.join(SCRATCH, 'v253-split-vert.html');
+  fs.writeFileSync(vPath, makeSplitPage({ vertical: true, theme: 'light', interactive: true }));
+  const vRes = JSON.parse(runHeadless(vPath).match(/<pre id="result">([\s\S]*?)<\/pre>/)[1].replace(/&quot;/g, '"'));
+  assert.equal(vRes.drawerInsidePaneA, true, 'Vertical split Top Pane Drawer must stay inside Top Pane');
+  assert.equal(vRes.drawerInsidePaneB, true, 'Vertical split Bottom Pane Drawer must stay inside Bottom Pane');
+  assert.equal(vRes.docOverflowX, 0);
+
+  // 4. Visual QA screenshots (Left Pane hovered open in Light & Dark split screen)
+  for (const theme of ['light', 'dark']) {
+    const p = path.join(SCRATCH, `v253-split-${theme}.html`);
+    const shot = path.join(SCRATCH, `v253-split-drawer-${theme}.png`);
+    fs.writeFileSync(p, makeSplitPage({ leftWidth: 520, vertical: false, theme, interactive: false }));
+    runHeadless(p, { screenshotPath: shot });
+    assert.ok(fs.existsSync(shot) && fs.statSync(shot).size > 12000, `${theme} split-pane visual QA screenshot must be generated`);
+  }
+});

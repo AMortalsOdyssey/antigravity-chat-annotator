@@ -1392,10 +1392,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.5.2', latestVersion: BOOT.version || '2.5.2', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.5.3', latestVersion: BOOT.version || '2.5.3', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.5.2' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.5.3' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1926,8 +1926,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.5.2',
-      latestVersion: BOOT.version || '2.5.2',
+      currentVersion: BOOT.version || '2.5.3',
+      latestVersion: BOOT.version || '2.5.3',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2051,6 +2051,7 @@
       resolvedEntries = pane.resolvedEntries || [];
       if (changed) {
         renderFab();
+        if (drawerEl) positionDrawer();
         if (drawerOpen) updateDrawer();
       }
       return changed;
@@ -2420,6 +2421,7 @@
       renderWatercolorLayer();
       renderMarginBadges();
       positionFab();
+      if (drawerEl) positionDrawer();
     }
 
     function scheduleOverlays(includeFab = false) {
@@ -2433,7 +2435,10 @@
         rafIncludeFab = false;
         renderWatercolorLayer();
         renderMarginBadges();
-        if (doFab) positionFab();
+        if (doFab) {
+          positionFab();
+          if (drawerEl) positionDrawer();
+        }
       });
     }
 
@@ -2956,8 +2961,11 @@
         }
         return;
       }
-      const top = Math.max(54, Math.round(rect.top + 14));
-      const right = Math.max(16, Math.round(win.innerWidth - rect.right + 16));
+      const vw = Math.max(320, Math.round(win.innerWidth || doc.documentElement?.clientWidth || 1280));
+      const vh = Math.max(320, Math.round(win.innerHeight || doc.documentElement?.clientHeight || 800));
+      const top = Math.max(54, Math.min(vh - 44, Math.round(rect.top + 14)));
+      const clampedRight = Math.min(vw, Math.max(120, Math.round(rect.right)));
+      const right = Math.max(16, Math.min(vw - 96, Math.round(vw - clampedRight + 16)));
       const posKey = `${top}:${right}`;
       if (posKey === lastFabPosKey) return;
       lastFabPosKey = posKey;
@@ -5237,19 +5245,59 @@
     }
 
     // ==================== PERSISTENT ZERO-JITTER DRAWER ====================
-    function positionDrawerTop() {
+    function positionDrawer() {
       if (!drawerEl) return;
-      let topPx = 48;
+      const vw = Math.max(320, Math.round(win.innerWidth || doc.documentElement?.clientWidth || 1280));
+      const vh = Math.max(320, Math.round(win.innerHeight || doc.documentElement?.clientHeight || 800));
+
+      let minTop = 48;
       try {
         const tb = doc.querySelector('[data-testid="title-menu-bar"], header.agy-titlebar, [data-testid*="titlebar"], [data-testid*="header-bar"]');
         if (tb) {
           const r = tb.getBoundingClientRect();
           if (r.top <= 4 && r.height > 10 && r.bottom > 10 && r.bottom < 100) {
-            topPx = Math.max(48, Math.ceil(r.bottom) + 6);
+            minTop = Math.max(48, Math.ceil(r.bottom) + 6);
           }
         }
       } catch {}
+
+      const conv = getActivePane()?.convEl || getConversationRoot(activePaneEl);
+      const cr = conv?.getBoundingClientRect?.();
+      const hasPaneRect = Boolean(cr && cr.width >= 160 && cr.height >= 120);
+
+      // Anchor & adapt strictly inside the active split pane clamped to live viewport
+      const paneLeft = hasPaneRect ? Math.max(0, Math.round(cr.left)) : 0;
+      const paneRight = hasPaneRect ? Math.min(vw, Math.round(cr.right)) : vw;
+      const paneTop = hasPaneRect ? Math.max(minTop, Math.round(cr.top)) : minTop;
+      const paneBottom = hasPaneRect ? Math.min(vh, Math.round(cr.bottom)) : vh;
+      const paneW = Math.max(240, paneRight - paneLeft);
+
+      const availW = Math.max(256, paneW - 20);
+      const preferredW = paneW >= 720 ? 364 : Math.round(paneW * 0.60);
+      const drawerW = Math.max(248, Math.min(vw - 24, availW, Math.max(288, Math.min(364, preferredW))));
+
+      let rightPx = Math.max(12, Math.round(vw - paneRight + 12));
+      const maxRightPx = Math.max(12, vw - drawerW - 12);
+      if (rightPx > maxRightPx) rightPx = maxRightPx;
+
+      let topPx = hasPaneRect ? Math.max(minTop, Math.round(cr.top + 8)) : minTop;
+      let bottomPx = hasPaneRect ? Math.max(12, Math.round(vh - paneBottom + 12)) : 12;
+      const targetMinH = Math.min(300, vh - minTop - 12);
+      if (vh - topPx - bottomPx < targetMinH) {
+        const availBelow = vh - topPx - 12;
+        if (availBelow >= targetMinH) {
+          bottomPx = Math.max(12, vh - topPx - targetMinH);
+        } else {
+          bottomPx = 12;
+          topPx = Math.max(minTop, vh - 12 - targetMinH);
+        }
+      }
+
       drawerEl.style.top = `${topPx}px`;
+      drawerEl.style.right = `${rightPx}px`;
+      drawerEl.style.bottom = `${bottomPx}px`;
+      drawerEl.style.width = `${drawerW}px`;
+      drawerEl.setAttribute('data-compact', drawerW <= 332 ? '1' : '0');
     }
 
     async function refreshDrawerScopedAsync() {
@@ -5718,7 +5766,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.5.2'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.5.3'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5758,7 +5806,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.5.2';
+              const ver = res.currentVersion || BOOT.version || '2.5.3';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5780,7 +5828,7 @@
       drawer.append(head, listView, settingsView);
       portalEl.appendChild(drawer);
       drawerEl = drawer;
-      positionDrawerTop();
+      positionDrawer();
       drawerSlots = {
         drawer,
         backBtn,
@@ -5896,7 +5944,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.5.2';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.5.3';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -5924,7 +5972,7 @@
     function updateDrawer() {
       if (!portalEl || !drawerOpen) return;
       ensureDrawerShell();
-      positionDrawerTop();
+      positionDrawer();
       const L = tr();
       const s = drawerSlots;
       const isConvScope = activeScope === 'conv';
@@ -6112,6 +6160,7 @@
           pointerInDrawer = true;
         }
         ensureDrawerShell();
+        positionDrawer();
         updateDrawer();
         if (!wasOpen && drawerEl) {
           drawerEl.setAttribute('data-settled', '0');
@@ -7144,7 +7193,7 @@
       listen(win, 'resize', () => {
         if (toolbarEl) positionToolbar();
         if (hoverTipEl) closeHoverTip();
-        if (drawerOpen) positionDrawerTop();
+        if (drawerEl) positionDrawer();
         if (activeHoverId && quickDelEl) {
           const entry = activeHoverEntry || allResolvedEntries.find((e) => e.annotation.id === activeHoverId);
           const rect = entry ? pickFirstLineRect(entry.range) : null;
@@ -7245,7 +7294,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.5.2',
+      version: BOOT.version || '2.5.3',
       destroy,
       syncConversation,
       reanchorAll,
