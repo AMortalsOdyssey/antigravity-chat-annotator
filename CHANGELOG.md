@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.3.1 — 页面流畅度大幅优化、修复悬停 `×` 删除失效与遮挡选区、根治图钉点击无响应与多屏层级
+- **彻底解决页面卡顿与掉帧**：
+  - 修复未匹配/折叠/滚动出屏标注导致的无限重锚死循环（此前每次微弱 DOM 变动均触发全量 3.5 万字 TreeWalker 扫描与全页样式重算，实测 26 分钟内累计高达 1,612 次；现增加结构变化检测与 2.5s 冷却门控，且高亮集合未变化时跳过 `CSS.highlights` 写入）。
+  - `anchor-engine.js` 的 `collectTextNodes` 改用 `SHOW_ELEMENT | SHOW_TEXT` O(1) 整棵子树拒绝，索引构建提速 4–6 倍。
+  - 优化 `scroll` 捕获监听：无水彩笔与无评论徽章时滚动路径实现零 DOM 读写、零 `getBoundingClientRect` 布局抖动；移除常驻悬浮「标记」按钮上的 `backdrop-filter: blur(20px)` 消除滚屏持续 GPU 重绘；`splitRootObserver` 仅响应真正的分屏结构增删，`themeObserver` 移除对 `<html> style` 的监听。
+- **修复悬停删除按钮 `×` 点击无效果与遮挡文字选区**：
+  - 修复 `mousemove` 在 `ev.buttons !== 0` 时未放行 `quickDelEl`、导致按下鼠标微抖 1px 即把 `×` 销毁在 `click` 之前的竞态；新增捕获期 `pointerdown` 左键即删与幂等防重保护。
+  - 将 `×` 按钮改定位至首行外侧右上角并收紧热区（`22×22px` + `4px` 外扩），不再压在多行段落正文中间阻断划词选择。
+- **根治图钉置顶点击无响应与闪一下消失**：
+  - 在 `window` 捕获期 `pointerdown` 优先拦截图钉与高亮按钮，并对选区范围做不可变快照，彻底规避宿主 Antigravity 捕获期清选区导致按钮被 `selectionchange` 提前销毁而无反应的问题。
+  - macOS 原生 `pin-macos.jxa` 升级为 `NSStatusWindowLevel` + 显式 `globalThis.__agPinKeepAlive` 防止 JSC GC 回收委托/定时器，并按 Quartz→AppKit 全局坐标正确识别双屏/副屏定位；`desktop-pin.mjs` 补齐原生进程 `stderr` 异常日志捕获。
+
 ## v2.3.0 — 桌面置顶彻底重构为「纯矢量语义块悬浮卡」（零闪烁、不截字、矢量无损缩放、复制图片）
 - **告别页面闪烁与拍照延迟**：彻底移除 `Page.captureScreenshot` 像素截屏，改为毫秒级提取选中词句所在完整语义块（`<p>` / `<li>` / `<pre>` / `<blockquote>` / 标题）的纯矢量 AST，点击图钉后宿主页面零闪烁、零抖动，直接弹出悬浮窗。
 - **彻底根治“文字被截断一半”**：自动按完整语义段落与句末标点边界对齐并自适配窗口高度，四周保留舒适留白，上下左右不再出现切到半个字或截断邻行的现象。

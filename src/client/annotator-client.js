@@ -1348,10 +1348,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.3.0', latestVersion: BOOT.version || '2.3.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.3.1', latestVersion: BOOT.version || '2.3.1', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.3.0' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.3.1' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1744,6 +1744,7 @@
     let convPollTimer = null;
     let reanchorTimer = null;
     let selectionTimer = null;
+    let selectionCloseTimer = null;
     let hoverTimer = null;
     let hoverMoveTimer = null;
     let hoverLeaveTimer = null;
@@ -1751,11 +1752,22 @@
     let hoverTargetId = '';
     let activeHoverId = '';
     let pointerOnQuickDel = false;
+    let pointerOnToolbar = false;
+    let quickActionGuardUntil = 0;
+    let quickDelGuardUntil = 0;
+    let quickPinAction = null;
+    let quickMarkAction = null;
+    let quickDelAction = null;
+    let paintLayerVisible = false;
+    let marginLayerHasBadges = false;
+    let lastFabPosKey = '';
+    let lastAppliedHighlightSig = '';
     let lastMouseX = 0;
     let lastMouseY = 0;
     let flashTimer = null;
     let toastTimer = null;
     let rafOverlayId = null;
+    let rafIncludeFab = false;
     let lastMutationTs = 0;
     let lastAutoHighlightTs = 0;
     let lastAutoCreated = null; // { id, conversationId, exact, ts, baseQuotePills, baseSidePills, baseSideOpen }
@@ -1765,8 +1777,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.3.0',
-      latestVersion: BOOT.version || '2.3.0',
+      currentVersion: BOOT.version || '2.3.1',
+      latestVersion: BOOT.version || '2.3.1',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -1987,10 +1999,12 @@
       const changed = dark !== isDarkMode;
       isDarkMode = dark;
       const mode = dark ? 'dark' : 'light';
-      doc.documentElement.setAttribute('data-ag-ann-theme', mode);
-      if (portalEl) portalEl.setAttribute('data-theme', mode);
-      if (paintLayerEl) paintLayerEl.setAttribute('data-theme', mode);
-      if (changed) scheduleOverlays();
+      if (doc.documentElement.getAttribute('data-ag-ann-theme') !== mode) {
+        doc.documentElement.setAttribute('data-ag-ann-theme', mode);
+      }
+      if (portalEl && portalEl.getAttribute('data-theme') !== mode) portalEl.setAttribute('data-theme', mode);
+      if (paintLayerEl && paintLayerEl.getAttribute('data-theme') !== mode) paintLayerEl.setAttribute('data-theme', mode);
+      if (changed) scheduleOverlays(false);
     }
 
     function mountBaseDom() {
@@ -2052,6 +2066,7 @@
     }
 
     function clearHighlightBuckets() {
+      lastAppliedHighlightSig = '';
       if (typeof CSS === 'undefined' || !CSS?.highlights?.delete) return;
       for (const st of ['marker', 'underline', 'wavy']) {
         for (const c of COLORS) CSS.highlights.delete(`${HL_PREFIX}${st}-${c.id}`);
@@ -2065,17 +2080,25 @@
 
     function applyHighlights() {
       if (typeof CSS === 'undefined' || !CSS?.highlights || typeof Highlight === 'undefined') return;
+      if (allResolvedEntries.length === 0 && lastAppliedHighlightSig === '') return;
       const buckets = {};
       for (const st of ['marker', 'underline', 'wavy']) {
         for (const c of COLORS) buckets[`${st}-${c.id}`] = [];
       }
+      const sigParts = [];
       for (const item of allResolvedEntries) {
         const st = effectiveStyle(item.annotation);
         if (st === 'watercolor') continue; // Rendered via per-pane clipped SVG paint layer!
         const col = COLOR_LABEL[item.annotation.color] ? item.annotation.color : 'amber';
         const key = `${st}-${col}`;
-        if (buckets[key]) buckets[key].push(item.range);
+        if (buckets[key]) {
+          buckets[key].push(item.range);
+          sigParts.push(`${item.annotation.id}:${key}:${item.range.startOffset}:${item.range.endOffset}`);
+        }
       }
+      const nextSig = sigParts.join('|');
+      if (nextSig === lastAppliedHighlightSig) return;
+      lastAppliedHighlightSig = nextSig;
       for (const [key, ranges] of Object.entries(buckets)) {
         const hlName = HL_PREFIX + key;
         if (ranges.length > 0) CSS.highlights.set(hlName, new Highlight(...ranges));
@@ -2118,10 +2141,11 @@
         resolvedEntries = [];
         allResolvedEntries = [];
         applyHighlights();
-        scheduleOverlays();
+        scheduleOverlays(true);
         return;
       }
 
+      const now = Date.now();
       let anyRebuilt = false;
       const flat = [];
 
@@ -2129,23 +2153,44 @@
         const conv = pane.convEl;
         const list = getAnnotationsForConv(pane.conversationId);
         if (!conv || conv.isConnected === false || list.length === 0) {
+          if (pane.resolvedEntries.length > 0) anyRebuilt = true;
           pane.resolvedEntries = [];
           continue;
         }
 
-        let paneHealthy = !forceFull && pane.resolvedEntries.length === list.length;
-        if (paneHealthy) {
+        // Fast health check: verify existing live ranges still match current annotation list.
+        // CRITICAL: If an annotation is offscreen/collapsed/unmatched (resolved < list.length),
+        // throttle retry scans (>=2.5s cooldown & structural child change) so streaming/hovering
+        // NEVER spins full 35k-char TreeWalker scans every 180ms!
+        let paneHealthy = false;
+        if (!forceFull) {
+          const listIds = new Set(list.map((a) => a.id));
+          let allLive = true;
+          const byId = new Map(list.map((a) => [a.id, a]));
           for (let i = 0; i < pane.resolvedEntries.length; i++) {
-            if (pane.resolvedEntries[i].annotation.id !== list[i].id || !isRangeLive(pane.resolvedEntries[i].range)) {
-              paneHealthy = false;
+            const re = pane.resolvedEntries[i];
+            if (!listIds.has(re.annotation.id) || !isRangeLive(re.range)) {
+              allLive = false;
               break;
             }
-            pane.resolvedEntries[i].annotation = list[i];
+            re.annotation = byId.get(re.annotation.id) || re.annotation;
+          }
+          if (allLive && pane.resolvedEntries.length === list.length) {
+            paneHealthy = true;
+          } else if (allLive && pane.lastFullReanchorTs) {
+            const elapsed = now - pane.lastFullReanchorTs;
+            const childCount = conv.childElementCount || 0;
+            const structureChanged = childCount !== (pane.lastChildCount ?? -1);
+            if (elapsed < 2500 || (!structureChanged && elapsed < 10000)) {
+              paneHealthy = true;
+            }
           }
         }
 
         if (!paneHealthy) {
           anyRebuilt = true;
+          pane.lastFullReanchorTs = now;
+          pane.lastChildCount = conv.childElementCount || 0;
           const index = Anchor.buildTextIndex(conv);
           const next = [];
           for (let i = 0; i < list.length; i++) {
@@ -2174,7 +2219,7 @@
       resolvedEntries = activePane ? activePane.resolvedEntries : [];
 
       if (!anyRebuilt && !forceFull) {
-        scheduleOverlays();
+        if (hasVisualOverlaysToDraw()) scheduleOverlays(false);
         return;
       }
 
@@ -2198,7 +2243,16 @@
       }
     }
 
-    function scheduleReanchor(delayMs = 180) {
+    function hasVisualOverlaysToDraw() {
+      if (paintLayerVisible || marginLayerHasBadges) return true;
+      for (let i = 0; i < allResolvedEntries.length; i++) {
+        const ann = allResolvedEntries[i].annotation;
+        if (effectiveStyle(ann) === 'watercolor' || (ann.comments && ann.comments.length > 0)) return true;
+      }
+      return false;
+    }
+
+    function scheduleReanchor(delayMs = 240) {
       if (destroyed) return;
       if (reanchorTimer) clearTimeout(reanchorTimer);
       reanchorTimer = setTimeout(() => {
@@ -2213,18 +2267,24 @@
         win.cancelAnimationFrame?.(rafOverlayId);
         rafOverlayId = null;
       }
+      rafIncludeFab = false;
       renderWatercolorLayer();
       renderMarginBadges();
       positionFab();
     }
 
-    function scheduleOverlays() {
-      if (destroyed || rafOverlayId) return;
+    function scheduleOverlays(includeFab = false) {
+      if (destroyed) return;
+      if (includeFab) rafIncludeFab = true;
+      if (rafOverlayId) return;
+      if (!includeFab && !hasVisualOverlaysToDraw()) return;
       rafOverlayId = win.requestAnimationFrame(() => {
         rafOverlayId = null;
+        const doFab = rafIncludeFab;
+        rafIncludeFab = false;
         renderWatercolorLayer();
         renderMarginBadges();
-        positionFab();
+        if (doFab) positionFab();
       });
     }
 
@@ -2236,8 +2296,11 @@
     function renderWatercolorLayer() {
       if (!paintLayerEl) return;
       if (visiblePanes.length === 0) {
-        paintLayerEl.textContent = '';
-        paintLayerEl.style.display = 'none';
+        if (paintLayerVisible) {
+          paintLayerEl.textContent = '';
+          paintLayerEl.style.display = 'none';
+          paintLayerVisible = false;
+        }
         return;
       }
 
@@ -2270,13 +2333,17 @@
       }
 
       if (paneWork.length === 0) {
-        paintLayerEl.textContent = '';
-        paintLayerEl.style.display = 'none';
+        if (paintLayerVisible) {
+          paintLayerEl.textContent = '';
+          paintLayerEl.style.display = 'none';
+          paintLayerVisible = false;
+        }
         return;
       }
 
       const vw = Math.max(1, Math.round(win.innerWidth || doc.documentElement?.clientWidth || 1280));
       const vh = Math.max(1, Math.round(win.innerHeight || doc.documentElement?.clientHeight || 800));
+      paintLayerVisible = true;
       paintLayerEl.style.display = 'block';
       paintLayerEl.style.top = '0px';
       paintLayerEl.style.left = '0px';
@@ -2472,6 +2539,7 @@
       activeHoverId = '';
       activeHoverEntry = null;
       pointerOnQuickDel = false;
+      quickDelAction = null;
       setHoverHighlightRange(null);
       if (quickDelEl) {
         quickDelEl.remove();
@@ -2484,8 +2552,19 @@
       if (hoverLeaveTimer) clearTimeout(hoverLeaveTimer);
       hoverLeaveTimer = setTimeout(() => {
         hoverLeaveTimer = null;
-        if (!pointerOnQuickDel) clearHoverFocus();
+        if (!pointerOnQuickDel && Date.now() >= quickActionGuardUntil) clearHoverFocus();
       }, delayMs);
+    }
+
+    function pickFirstLineRect(range) {
+      try {
+        const rects = Array.from(range.getClientRects?.() || []).filter((r) => r.width > 1 && r.height > 4);
+        if (rects.length > 0) {
+          const visible = rects.find((r) => r.bottom > 44 && r.top < (win.innerHeight || 800) - 80);
+          return visible || rects[0];
+        }
+      } catch {}
+      return range?.getBoundingClientRect?.() || null;
     }
 
     function setHoverFocus(ann, anchorRect, opts = {}) {
@@ -2513,8 +2592,9 @@
       activeHoverEntry = entry;
       setHoverHighlightRange(entry.range);
 
-      // Position enlarged 26×26px (42×42px hit box) × button at top-right corner of the targeted highlight line!
-      const rect = anchorRect || pickBestSelectionRect(entry.range);
+      // Position crisp 22×22px × button cleanly at the OUTER top-right of the FIRST visible line
+      // so it NEVER sits in the middle of wrapped paragraph text blocking text selection!
+      const rect = pickFirstLineRect(entry.range) || anchorRect;
       if (rect && (rect.width > 0 || rect.height > 0)) {
         if (!quickDelEl) {
           quickDelEl = el('button', {
@@ -2541,15 +2621,34 @@
           });
           portalEl.appendChild(quickDelEl);
         }
-        quickDelEl.setAttribute('data-ann-id', ann.id);
-        quickDelEl.onclick = (ev) => {
-          ev.stopPropagation();
-          const cid = entry.conversationId || currentConvId;
-          const targetAnn = getAnnotationsForConv(cid).find((a) => a.id === ann.id) || ann;
+        let fired = false;
+        const cid = entry.conversationId || currentConvId;
+        const annSnap = getAnnotationsForConv(cid).find((a) => a.id === ann.id) || ann;
+        const runDelete = () => {
+          if (fired) return;
+          fired = true;
+          quickDelGuardUntil = Date.now() + 200;
           clearHoverFocus();
-          deleteWithUndo(targetAnn, cid);
+          deleteWithUndo(annSnap, cid);
         };
-        const pos = clampPosition(rect.right - 2, rect.top - 16, 26, 26);
+        quickDelAction = runDelete;
+        quickDelEl.setAttribute('data-ann-id', ann.id);
+        quickDelEl.onpointerdown = (ev) => {
+          if (ev.button !== 0) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          runDelete();
+        };
+        quickDelEl.onmousedown = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+        };
+        quickDelEl.onclick = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          runDelete();
+        };
+        const pos = clampPosition(rect.right + 4, rect.top - 12, 26, 26);
         quickDelEl.style.left = `${pos.left}px`;
         quickDelEl.style.top = `${pos.top}px`;
       }
@@ -2614,13 +2713,22 @@
 
     function renderMarginBadges() {
       if (!marginLayerEl) return;
+      const anyCommented = allResolvedEntries.some((it) => (it.annotation.comments?.length || 0) > 0);
+      if (visiblePanes.length === 0 || !anyCommented) {
+        if (marginLayerHasBadges) {
+          marginLayerEl.textContent = '';
+          marginLayerHasBadges = false;
+        }
+        return;
+      }
       marginLayerEl.textContent = '';
-      if (visiblePanes.length === 0) return;
+      let renderedCount = 0;
 
       for (const pane of visiblePanes) {
         const conv = pane.convEl;
         const entries = pane.resolvedEntries || [];
         if (!conv || conv.isConnected === false || entries.length === 0) continue;
+        if (!entries.some((it) => (it.annotation.comments?.length || 0) > 0)) continue;
 
         const convRect = conv.getBoundingClientRect();
         if (convRect.width < 160 || convRect.height < 100) continue;
@@ -2675,25 +2783,36 @@
             openExistingPopover(ann, rect, { conversationId: pane.conversationId, convEl: pane.convEl });
           });
           marginLayerEl.appendChild(badge);
+          renderedCount += 1;
         }
       }
+      marginLayerHasBadges = renderedCount > 0;
     }
 
     function positionFab() {
       if (!fabEl) return;
       const conv = getActivePane()?.convEl || getConversationRoot(activePaneEl);
       if (!conv) {
-        fabEl.style.display = 'none';
+        if (lastFabPosKey !== 'hidden') {
+          fabEl.style.display = 'none';
+          lastFabPosKey = 'hidden';
+        }
         return;
       }
       const rect = conv.getBoundingClientRect();
       if (rect.width < 160) {
-        fabEl.style.display = 'none';
+        if (lastFabPosKey !== 'hidden') {
+          fabEl.style.display = 'none';
+          lastFabPosKey = 'hidden';
+        }
         return;
       }
-      fabEl.style.display = 'inline-flex';
       const top = Math.max(54, Math.round(rect.top + 14));
       const right = Math.max(16, Math.round(win.innerWidth - rect.right + 16));
+      const posKey = `${top}:${right}`;
+      if (posKey === lastFabPosKey) return;
+      lastFabPosKey = posKey;
+      fabEl.style.display = 'inline-flex';
       fabEl.style.top = `${top}px`;
       fabEl.style.right = `${right}px`;
     }
@@ -2704,7 +2823,7 @@
       if (!fabEl || !fabSlots) {
         fabEl = el('button', {
           type: 'button',
-          class: 'ag-ann-fab ag-ann-glass',
+          class: 'ag-ann-fab',
           title: L.fabTitle,
         });
         fabEl.addEventListener('mousedown', (ev) => ev.stopPropagation());
@@ -2733,6 +2852,13 @@
     }
 
     function closeToolbar() {
+      if (selectionCloseTimer) {
+        clearTimeout(selectionCloseTimer);
+        selectionCloseTimer = null;
+      }
+      pointerOnToolbar = false;
+      quickMarkAction = null;
+      quickPinAction = null;
       if (toolbarEl) {
         toolbarEl.remove();
         toolbarEl = null;
@@ -3134,8 +3260,12 @@
     async function pinRangeToDesktop({ range, convEl, exact, color, comment = '', conversationTitle = '' }) {
       const L = tr();
       // Instant vector extraction (<2ms): ZERO Page.captureScreenshot flash, ZERO half-cut letters!
-      const blocks = extractPinBlocksFromRange(range, convEl);
-      const sz = computePinCardSize(range, convEl, blocks);
+      let blocks = [];
+      let sz = { width: 460, height: 150, screenX: null, screenY: null, anchorX: 60, anchorY: 80 };
+      try {
+        blocks = extractPinBlocksFromRange(range, convEl);
+        sz = computePinCardSize(range, convEl, blocks);
+      } catch {}
       closeToolbar();
       closePopover();
       clearHoverFocus();
@@ -3171,19 +3301,51 @@
       if (!captured?.range || !captured?.anchor) return;
       clearHoverFocus();
       closeToolbar();
-      pendingSelection = {
-        range: captured.range,
-        anchor: captured.anchor,
+      // Freeze an immutable snapshot so host pointerdown/selectionchange can NEVER wipe our range mid-click!
+      const snap = {
+        range: typeof captured.range.cloneRange === 'function' ? captured.range.cloneRange() : captured.range,
+        anchor: { ...captured.anchor },
         rect: captured.rect,
         conversationId: captured.conversationId || currentConvId,
         convEl: captured.convEl || getActivePane()?.convEl || null,
       };
+      pendingSelection = snap;
 
       const L = tr();
       const color = COLOR_LABEL[settings.defaultColor] ? settings.defaultColor : 'amber';
       const colName = colorLabel(color);
       const styleLabel = brushLabel(settings.defaultStyle);
       const wrap = el('div', { class: 'ag-ann-quick-actions' });
+      wrap.addEventListener('mouseenter', () => {
+        pointerOnToolbar = true;
+      });
+      wrap.addEventListener('mouseleave', () => {
+        pointerOnToolbar = false;
+      });
+
+      let markFired = false;
+      const runMark = async () => {
+        if (markFired) return;
+        markFired = true;
+        quickActionGuardUntil = Date.now() + 450;
+        const targetCid = snap.conversationId || currentConvId;
+        const dup = getAnnotationsForConv(targetCid).find(
+          (a) =>
+            a.anchor?.exact === snap.anchor.exact &&
+            Math.abs((a.anchor?.textOffset ?? -1) - (snap.anchor?.textOffset ?? -1)) <= 4
+        );
+        if (dup) {
+          closeToolbar();
+          try {
+            win.getSelection?.()?.removeAllRanges?.();
+          } catch {}
+          openExistingPopover(dup, snap.rect, { conversationId: targetCid, convEl: snap.convEl });
+          return;
+        }
+        pendingSelection = snap;
+        await createFromPending(settings.defaultColor, '', { style: settings.defaultStyle, quickMark: true });
+      };
+      quickMarkAction = runMark;
 
       const btn = el('button', {
         type: 'button',
@@ -3193,34 +3355,35 @@
         title: L.quickMarkTitle(colName, styleLabel),
       });
       btn.appendChild(svgIcon('highlighter', 13));
-      // Preserve live text selection on pointer/mousedown so click always highlights cleanly
+      btn.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        runMark();
+      });
       btn.addEventListener('mousedown', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
       });
-      btn.addEventListener('pointerdown', (ev) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
         ev.stopPropagation();
+        runMark();
       });
-      btn.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        const saved = pendingSelection;
-        if (!saved) return;
-        const targetCid = saved.conversationId || currentConvId;
-        const dup = getAnnotationsForConv(targetCid).find(
-          (a) =>
-            a.anchor?.exact === saved.anchor.exact &&
-            Math.abs((a.anchor?.textOffset ?? -1) - (saved.anchor.textOffset ?? -1)) <= 4
-        );
-        if (dup) {
-          closeToolbar();
-          try {
-            win.getSelection?.()?.removeAllRanges?.();
-          } catch {}
-          openExistingPopover(dup, saved.rect, { conversationId: targetCid, convEl: saved.convEl });
-          return;
-        }
-        await createFromPending(settings.defaultColor, '', { style: settings.defaultStyle, quickMark: true });
-      });
+
+      let pinFired = false;
+      const runPin = async () => {
+        if (pinFired) return;
+        pinFired = true;
+        quickActionGuardUntil = Date.now() + 450;
+        await pinRangeToDesktop({
+          range: snap.range,
+          convEl: snap.convEl,
+          exact: snap.anchor?.exact || '',
+          color: settings.defaultColor,
+        });
+      };
+      quickPinAction = runPin;
 
       const pinBtn = el('button', {
         type: 'button',
@@ -3229,23 +3392,20 @@
         title: L.quickPinTitle,
       });
       pinBtn.appendChild(svgIcon('pin', 13));
+      pinBtn.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        runPin();
+      });
       pinBtn.addEventListener('mousedown', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
       });
-      pinBtn.addEventListener('pointerdown', (ev) => {
+      pinBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
         ev.stopPropagation();
-      });
-      pinBtn.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        const saved = pendingSelection;
-        if (!saved) return;
-        await pinRangeToDesktop({
-          range: saved.range,
-          convEl: saved.convEl,
-          exact: saved.anchor?.exact || '',
-          color: settings.defaultColor,
-        });
+        runPin();
       });
 
       wrap.append(btn, pinBtn);
@@ -5039,7 +5199,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.3.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.3.1'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5079,7 +5239,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.3.0';
+              const ver = res.currentVersion || BOOT.version || '2.3.1';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5204,7 +5364,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.3.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.3.1';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -5891,7 +6051,6 @@
       currentProjectName = activePane?.projectName || '';
 
       if (!force && !domChanged && layoutSig === lastLayoutSig && needsFetchCids.length === 0) {
-        positionFab();
         return;
       }
 
@@ -5996,13 +6155,14 @@
             paneResizeObserver.disconnect();
           } catch {}
         }
-        paneResizeObserver = new ResizeObserver(() => scheduleOverlays());
+        paneResizeObserver = new ResizeObserver(() => scheduleOverlays(true));
         for (const pane of visiblePanes) {
           if (pane.convEl) paneResizeObserver.observe(pane.convEl);
         }
       }
 
       // Immediately detect adding/removing horizontal or vertical split panes under [data-split-root]
+      // Filter mutations tightly so streaming chat tokens & tooltips inside panes NEVER trigger syncConversation!
       const splitRoot = doc.querySelector('[data-split-root]') || visiblePanes[0]?.paneEl?.parentElement || null;
       if (splitRoot && splitRoot !== observedSplitRoot) {
         if (splitRootObserver) {
@@ -6011,12 +6171,43 @@
           } catch {}
         }
         observedSplitRoot = splitRoot;
-        splitRootObserver = new MutationObserver(() => {
+        const isPaneStructuralNode = (node) => {
+          if (!node || node.nodeType !== 1) return false;
+          const tid = node.getAttribute?.('data-testid');
+          if (tid === 'conversation-view' || node.hasAttribute?.('data-tiling-pane')) return true;
+          return Boolean(node.querySelector?.('[data-testid="conversation-view"], [data-tiling-pane]'));
+        };
+        splitRootObserver = new MutationObserver((mutations) => {
+          let relevant = false;
+          for (let i = 0; i < mutations.length; i++) {
+            const m = mutations[i];
+            if (m.type === 'attributes') {
+              relevant = true;
+              break;
+            }
+            if (m.type === 'childList') {
+              for (let j = 0; j < m.addedNodes.length; j++) {
+                if (isPaneStructuralNode(m.addedNodes[j])) {
+                  relevant = true;
+                  break;
+                }
+              }
+              if (relevant) break;
+              for (let j = 0; j < m.removedNodes.length; j++) {
+                if (isPaneStructuralNode(m.removedNodes[j])) {
+                  relevant = true;
+                  break;
+                }
+              }
+              if (relevant) break;
+            }
+          }
+          if (!relevant) return;
           if (splitSyncTimer) clearTimeout(splitSyncTimer);
           splitSyncTimer = setTimeout(() => {
             splitSyncTimer = null;
             syncConversation(false);
-          }, 80);
+          }, 90);
         });
         splitRootObserver.observe(splitRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id', 'data-focused'] });
       }
@@ -6041,9 +6232,18 @@
 
       listen(doc, 'selectionchange', () => {
         if (!toolbarEl) return;
+        if (pointerOnToolbar || Date.now() < quickActionGuardUntil) return;
         const sel = win.getSelection?.();
         if (!sel || sel.isCollapsed || String(sel.toString() || '').trim().length < 2) {
-          closeToolbar();
+          if (selectionCloseTimer) clearTimeout(selectionCloseTimer);
+          selectionCloseTimer = setTimeout(() => {
+            selectionCloseTimer = null;
+            if (!toolbarEl || pointerOnToolbar || Date.now() < quickActionGuardUntil) return;
+            const cur = win.getSelection?.();
+            if (!cur || cur.isCollapsed || String(cur.toString() || '').trim().length < 2) {
+              closeToolbar();
+            }
+          }, 70);
         }
       });
 
@@ -6072,6 +6272,21 @@
       };
 
       listen(win, 'pointerdown', (ev) => {
+        // Intercept our floating quick badges at window-capture BEFORE host's 16 capture listeners can collapse selection!
+        const quickTarget = ev.target?.closest?.('.ag-ann-quick-pin, .ag-ann-quick-mark, .ag-ann-quick-del');
+        if (quickTarget && ev.button === 0) {
+          quickActionGuardUntil = Date.now() + 450;
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (quickTarget.classList.contains('ag-ann-quick-pin') && typeof quickPinAction === 'function') {
+            quickPinAction();
+          } else if (quickTarget.classList.contains('ag-ann-quick-mark') && typeof quickMarkAction === 'function') {
+            quickMarkAction();
+          } else if (quickTarget.classList.contains('ag-ann-quick-del') && typeof quickDelAction === 'function') {
+            quickDelAction();
+          }
+          return;
+        }
         if (onNativeActionEvent(ev)) return;
         if (!ev.target?.closest?.(`#${PORTAL_ID}`)) {
           const pane = findPaneForNode(ev.target);
@@ -6140,14 +6355,15 @@
       });
 
       listen(doc, 'mousemove', (ev) => {
+        // CRITICAL: Never clear quickDelEl while cursor is on/clicking × (even when ev.buttons === 1 during mouse press!)
+        if (pointerOnQuickDel || ev.target?.closest?.('.ag-ann-quick-del') || Date.now() < quickDelGuardUntil) return;
         if (hubOpen || popoverEl || toolbarEl || ev.buttons !== 0 || allResolvedEntries.length === 0) {
           if (activeHoverId || hoverTipEl) clearHoverFocus();
           return;
         }
-        if (ev.target?.closest?.('.ag-ann-quick-del')) return;
         if (ev.target?.closest?.(`#${PORTAL_ID}`)) return;
         const hoveredPane = findPaneForNode(ev.target);
-        if (!hoveredPane || !hoveredPane.convEl?.contains(ev.target)) {
+        if (!hoveredPane || !hoveredPane.convEl?.contains(ev.target) || (hoveredPane.resolvedEntries?.length || 0) === 0) {
           if (activeHoverId && !quickDelAutoTimer) scheduleClearHoverFocus(200);
           else if (hoverTipEl) closeHoverTip();
           return;
@@ -6155,40 +6371,46 @@
         lastMouseX = ev.clientX;
         lastMouseY = ev.clientY;
 
-        // Fast hover highlight emphasis + tiny top-right × button (40ms throttle using latest pointer coords)
+        // Fast hover highlight emphasis + outer top-right × button (50ms throttle using latest pointer coords)
         if (!hoverMoveTimer) {
           hoverMoveTimer = setTimeout(() => {
             hoverMoveTimer = null;
-            if (hubOpen || popoverEl || toolbarEl) return;
+            if (hubOpen || popoverEl || toolbarEl || pointerOnQuickDel || Date.now() < quickDelGuardUntil) return;
             const pane = findPaneForPoint(lastMouseX, lastMouseY) || hoveredPane;
-            const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, pane?.resolvedEntries || allResolvedEntries);
+            const paneEntries = pane?.resolvedEntries || [];
+            if (paneEntries.length === 0) {
+              if (activeHoverId && !pointerOnQuickDel) scheduleClearHoverFocus(180);
+              return;
+            }
+            const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, paneEntries);
             if (hit) {
               setHoverFocus(hit.annotation, hit.rect, {
                 conversationId: pane?.conversationId || hit.conversationId,
                 convEl: pane?.convEl || hit.convEl,
               });
             } else if (activeHoverId && !pointerOnQuickDel) {
-              // Keep quick-delete × button rock-steady while pointer travels from highlight onto the enlarged 26px pill!
               const qRect = quickDelEl?.getBoundingClientRect?.();
-              const nearBtn = qRect && Math.hypot(lastMouseX - (qRect.left + 13), lastMouseY - (qRect.top + 13)) <= 52;
+              const nearBtn = qRect && Math.hypot(lastMouseX - (qRect.left + 13), lastMouseY - (qRect.top + 13)) <= 46;
               if (!nearBtn) scheduleClearHoverFocus(220);
             }
-          }, 40);
+          }, 50);
         }
 
-        // Comment preview tooltip after gentle 260ms hover dwell
-        if (hoverTimer) clearTimeout(hoverTimer);
-        hoverTimer = setTimeout(() => {
-          hoverTimer = null;
-          if (hubOpen || popoverEl || toolbarEl) return;
-          const pane = findPaneForPoint(lastMouseX, lastMouseY) || hoveredPane;
-          const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, pane?.resolvedEntries || allResolvedEntries);
-          if (hit && hit.annotation.comments?.length > 0) {
-            showHoverTip(hit.annotation, hit.rect);
-          } else if (hoverTipEl) {
-            closeHoverTip();
-          }
-        }, 260);
+        // Comment preview tooltip after gentle 280ms hover dwell (only when pane actually has comments!)
+        if (hoveredPane.resolvedEntries.some((it) => (it.annotation.comments?.length || 0) > 0)) {
+          if (hoverTimer) clearTimeout(hoverTimer);
+          hoverTimer = setTimeout(() => {
+            hoverTimer = null;
+            if (hubOpen || popoverEl || toolbarEl) return;
+            const pane = findPaneForPoint(lastMouseX, lastMouseY) || hoveredPane;
+            const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, pane?.resolvedEntries || []);
+            if (hit && hit.annotation.comments?.length > 0) {
+              showHoverTip(hit.annotation, hit.rect);
+            } else if (hoverTipEl) {
+              closeHoverTip();
+            }
+          }, 280);
+        }
       }, { passive: true });
 
       listen(doc, 'keydown', (ev) => {
@@ -6293,9 +6515,10 @@
       });
 
       listen(doc, 'scroll', () => {
-        if (toolbarEl) closeToolbar();
-        if (activeHoverId || hoverTipEl) clearHoverFocus();
-        scheduleOverlays();
+        const guarded = Date.now() < quickActionGuardUntil;
+        if (toolbarEl && !pointerOnToolbar && !guarded) closeToolbar();
+        if ((activeHoverId || hoverTipEl) && !pointerOnQuickDel && !guarded) clearHoverFocus();
+        if (hasVisualOverlaysToDraw()) scheduleOverlays(false);
       }, { capture: true, passive: true });
 
       listen(win, 'resize', () => {
@@ -6304,14 +6527,14 @@
         if (drawerOpen) positionDrawerTop();
         if (activeHoverId && quickDelEl) {
           const entry = activeHoverEntry || allResolvedEntries.find((e) => e.annotation.id === activeHoverId);
-          const rect = entry ? pickLastLineRect(entry.range) : null;
+          const rect = entry ? pickFirstLineRect(entry.range) : null;
           if (rect) {
-            const pos = clampPosition(rect.right - 2, rect.top - 16, 26, 26);
+            const pos = clampPosition(rect.right + 4, rect.top - 12, 26, 26);
             quickDelEl.style.left = `${pos.left}px`;
             quickDelEl.style.top = `${pos.top}px`;
           }
         }
-        scheduleOverlays();
+        scheduleOverlays(true);
       });
 
       listen(win, 'popstate', () => {
@@ -6320,13 +6543,13 @@
 
       if (typeof MutationObserver === 'function') {
         themeObserver = new MutationObserver(() => syncTheme());
-        themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+        themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
         themeObserver.observe(doc.body, { attributes: true, attributeFilter: ['class', 'data-theme'] });
       }
 
       convPollTimer = setInterval(() => {
         syncConversation(false);
-      }, 900);
+      }, 2500);
     }
 
     function onExternalState(convId, state) {
@@ -6372,6 +6595,7 @@
       if (convPollTimer) clearInterval(convPollTimer);
       if (reanchorTimer) clearTimeout(reanchorTimer);
       if (selectionTimer) clearTimeout(selectionTimer);
+      if (selectionCloseTimer) clearTimeout(selectionCloseTimer);
       if (hoverTimer) clearTimeout(hoverTimer);
       if (hoverMoveTimer) clearTimeout(hoverMoveTimer);
       if (hoverLeaveTimer) clearTimeout(hoverLeaveTimer);
@@ -6400,7 +6624,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.3.0',
+      version: BOOT.version || '2.3.1',
       destroy,
       syncConversation,
       reanchorAll,

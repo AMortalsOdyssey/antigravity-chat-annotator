@@ -400,3 +400,148 @@ test('Chromium E2E + visual QA: zero-flash semantic block extraction (no half-cu
   await snapCard({ theme: 'light', mode: 'clear', hovered: true, zoomFactor: 1, outPng: path.join(SCRATCH, 'v23-pin-original-hover-light.png') });
   await snapCard({ theme: 'light', mode: 'focus', hovered: false, zoomFactor: 2, outPng: path.join(SCRATCH, 'v23-pin-zoom200-light.png') });
 });
+
+test('v2.3.1 regressions: zero reanchor spin on unmatched annotations, Quick-Pin survives host pointerdown selection collapse, and × quick-delete survives ev.buttons=1 mouse jitter', async () => {
+  if (!CHROME) return;
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  const bundle = buildClientBundle();
+  const regHtmlPath = path.join(SCRATCH, 'v231-regressions.html');
+
+  const html = `<!doctype html>
+<html lang="zh-CN" data-theme="light" class="light">
+<head>
+<meta charset="utf-8" />
+<title>v2.3.1 Regressions</title>
+<style>
+  * { box-sizing: border-box; animation: none !important; transition: none !important; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: #fff; color: #18181b; }
+  [data-testid="conversation-view"] { padding: 48px 80px; max-width: 760px; line-height: 1.9; font-size: 15px; }
+</style>
+</head>
+<body>
+  <div data-split-root="1">
+    <div data-tiling-pane="1" data-focused="true">
+      <div data-testid="conversation-view" data-cascade-id="conv-reg" data-project-id="proj-r" data-project-name="Reg">
+        <p id="p1">不再在位图上叠 SVG 滤镜，<strong>聚焦模式直接对上下文矢量文本施加柔和羽化高斯模糊</strong>，切到原图即刻清除模糊，呈现原生矢量排版零失真。</p>
+        <p id="p2">FB（12/23 首次命中 W7 实验区 238 人，32 人 D0 付费）</p>
+        <div id="stream-box"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    // Pre-seed 1 UNMATCHED annotation (simulating virtualized/collapsed offscreen chat message)
+    localStorage.clear();
+    localStorage.setItem('ag_chat_annotator_fallback_v1', JSON.stringify({
+      'conv-reg': {
+        conversationId: 'conv-reg',
+        conversationTitle: 'Reg Test',
+        projectId: 'proj-r',
+        projectName: 'Reg',
+        annotations: [{
+          id: 'ann_offscreen',
+          color: 'amber',
+          style: 'marker',
+          anchor: { exact: 'THIS TEXT IS COLLAPSED OFFSCREEN', prefix: '', suffix: '', textOffset: 9999 },
+          comments: [],
+          resolved: false,
+          createdAt: '2026-12-24T00:00:00.000Z',
+          updatedAt: '2026-12-24T00:00:00.000Z',
+        }],
+      }
+    }));
+
+    // Simulate hostile Antigravity host capture pointerdown listener that collapses selection BEFORE bubble click!
+    window.addEventListener('pointerdown', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('.ag-ann-quick-pin')) {
+        try { window.getSelection().removeAllRanges(); } catch {}
+      }
+    }, true);
+
+    ${bundle}
+
+    (async function run() {
+      const errors = [];
+      window.addEventListener('error', (e) => errors.push(String(e.message)));
+      await new Promise(r => setTimeout(r, 120));
+
+      // 1. Regression: 25 rapid DOM mutations inside pane with an unmatched annotation MUST NOT spin reanchorAll!
+      const beforeRuns = window.__agChatAnnotator.getState().reanchorRuns;
+      const stream = document.getElementById('stream-box');
+      for (let i = 0; i < 25; i++) {
+        const sp = document.createElement('span');
+        sp.textContent = 'token-' + i + ' ';
+        stream.appendChild(sp);
+        await new Promise(r => setTimeout(r, 25));
+      }
+      await new Promise(r => setTimeout(r, 320));
+      const afterRuns = window.__agChatAnnotator.getState().reanchorRuns;
+      const reanchorDelta = afterRuns - beforeRuns;
+
+      // 2. Regression: Quick-Pin survives hostile host capture pointerdown collapsing selection!
+      const p2 = document.getElementById('p2');
+      const rPin = document.createRange();
+      rPin.selectNodeContents(p2.firstChild);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(rPin);
+      p2.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      const pinBtn = document.querySelector('.ag-ann-quick-pin');
+      // Dispatch real left-button pointerdown (host capture listener collapses selection synchronously!)
+      pinBtn?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 140));
+      const pinMountedAfterHostCollapse = document.querySelectorAll('.ag-ann-inpage-pin').length;
+
+      // Close fallback pin so hover-delete test is clean
+      document.querySelector('.ag-ann-inpage-pin')?.remove();
+
+      // 3. Regression: Hover × delete button survives ev.buttons=1 jitter mousemove and deletes immediately!
+      const p1 = document.getElementById('p1');
+      const rMark = document.createRange();
+      rMark.selectNodeContents(p1.querySelector('strong').firstChild);
+      sel.removeAllRanges();
+      sel.addRange(rMark);
+      p1.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      const markBtn = document.querySelector('.ag-ann-quick-mark');
+      markBtn?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 150));
+
+      const countBeforeDel = window.__agChatAnnotator.getState().count;
+      const delBtn = document.querySelector('.ag-ann-quick-del');
+      const hasDelBtn = Boolean(delBtn);
+      // Simulate pressing down + 1px mouse jitter (ev.buttons=1) that previously destroyed quickDelEl BEFORE click!
+      delBtn?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+      delBtn?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1 }));
+      const delStillAliveAfterJitter = Boolean(document.querySelector('.ag-ann-quick-del'));
+      delBtn?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 140));
+      const countAfterDel = window.__agChatAnnotator.getState().count;
+
+      document.title = 'V231_REG_OK:' + JSON.stringify({
+        errors,
+        reanchorDelta,
+        pinMountedAfterHostCollapse,
+        countBeforeDel,
+        hasDelBtn,
+        delStillAliveAfterJitter,
+        countAfterDel,
+      });
+    })();
+  </script>
+</body>
+</html>`;
+
+  fs.writeFileSync(regHtmlPath, html, 'utf8');
+  const dReg = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1280,860', '--virtual-time-budget=4500', '--dump-dom', toFileUrl(regHtmlPath)]);
+  const mReg = dReg.stdout.match(/<title>V231_REG_OK:([^<]+)<\/title>/);
+  assert.ok(mReg, 'v2.3.1 regression report missing');
+  const rReg = JSON.parse(mReg[1]);
+  assert.deepEqual(rReg.errors, []);
+  assert.ok(rReg.reanchorDelta <= 1, `unmatched offscreen annotation MUST NOT spin reanchorAll during streaming (got delta=${rReg.reanchorDelta})`);
+  assert.equal(rReg.pinMountedAfterHostCollapse, 1, 'Quick-Pin MUST still fire even when host capture pointerdown collapses selection');
+  assert.equal(rReg.countBeforeDel, 2);
+  assert.equal(rReg.hasDelBtn, true);
+  assert.equal(rReg.delStillAliveAfterJitter, true, '× delete button MUST survive ev.buttons=1 mousemove jitter');
+  assert.equal(rReg.countAfterDel, 1, 'clicking × delete button MUST delete the highlight immediately');
+});

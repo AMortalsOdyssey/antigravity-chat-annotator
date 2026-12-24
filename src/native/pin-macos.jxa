@@ -36,17 +36,42 @@ function run(argv) {
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
 
-  const screen = $.NSScreen.mainScreen || $.NSScreen.screens.objectAtIndex(0);
-  const sFrame = screen.visibleFrame;
-  let originX = Math.round(sFrame.origin.x + sFrame.size.width - baseW - 36);
-  let originY = Math.round(sFrame.origin.y + sFrame.size.height - baseH - 48);
+  const allScreens = $.NSScreen.screens;
+  const primaryScreen = allScreens.count > 0 ? allScreens.objectAtIndex(0) : $.NSScreen.mainScreen;
+  const primaryFullH = primaryScreen ? primaryScreen.frame.size.height : 1080;
+
+  let targetScreen = primaryScreen;
+  let originX = Math.round(primaryScreen.visibleFrame.origin.x + primaryScreen.visibleFrame.size.width - baseW - 36);
+  let originY = Math.round(primaryScreen.visibleFrame.origin.y + primaryScreen.visibleFrame.size.height - baseH - 48);
 
   if (typeof payload.screenX === 'number' && typeof payload.screenY === 'number') {
-    const fullH = screen.frame.size.height;
-    const candX = Math.round(payload.screenX + 18);
-    const candY = Math.round(fullH - payload.screenY - baseH - 12);
-    originX = Math.max(sFrame.origin.x + 12, Math.min(sFrame.origin.x + sFrame.size.width - baseW - 12, candX));
-    originY = Math.max(sFrame.origin.y + 12, Math.min(sFrame.origin.y + sFrame.size.height - baseH - 12, candY));
+    const rawAppKitX = Math.round(payload.screenX + 18);
+    const rawAppKitY = Math.round(primaryFullH - payload.screenY - baseH - 12);
+    // Locate exact monitor containing the selection across multi-monitor macOS setups
+    for (let i = 0; i < allScreens.count; i++) {
+      const s = allScreens.objectAtIndex(i);
+      const sf = s.frame;
+      if (
+        rawAppKitX >= sf.origin.x &&
+        rawAppKitX <= sf.origin.x + sf.size.width &&
+        rawAppKitY + baseH >= sf.origin.y &&
+        rawAppKitY <= sf.origin.y + sf.size.height
+      ) {
+        targetScreen = s;
+        break;
+      }
+    }
+    const vf = targetScreen.visibleFrame;
+    originX = Math.max(vf.origin.x + 12, Math.min(vf.origin.x + vf.size.width - baseW - 12, rawAppKitX));
+    originY = Math.max(vf.origin.y + 12, Math.min(vf.origin.y + vf.size.height - baseH - 12, rawAppKitY));
+  }
+
+  function getActiveScreen() {
+    try {
+      const ps = panel.screen;
+      if (ps && typeof ps.isNil === 'function' && !ps.isNil()) return ps;
+    } catch (e) {}
+    return targetScreen || primaryScreen;
   }
 
   const style = $.NSWindowStyleMaskBorderless | $.NSWindowStyleMaskNonactivatingPanel;
@@ -56,11 +81,14 @@ function run(argv) {
     $.NSBackingStoreBuffered,
     false
   );
-  panel.level = $.NSFloatingWindowLevel;
+  // Status window level stays reliably pinned above Electron/Antigravity floating panels & across all Spaces
+  panel.level = $.NSStatusWindowLevel;
   panel.opaque = false;
   panel.backgroundColor = $.NSColor.clearColor;
   panel.hasShadow = true;
   panel.hidesOnDeactivate = false;
+  panel.canHide = false;
+  panel.releasedWhenClosed = false;
   panel.collectionBehavior =
     $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary;
 
@@ -80,7 +108,7 @@ function run(argv) {
     const curFrame = panel.frame;
     const cx = curFrame.origin.x + curFrame.size.width / 2;
     const cy = curFrame.origin.y + curFrame.size.height / 2;
-    const scr = panel.screen || screen;
+    const scr = getActiveScreen();
     const vf = scr.visibleFrame;
 
     const maxW = Math.max(300, vf.size.width - 24);
@@ -194,7 +222,7 @@ function run(argv) {
             baseH = fitH;
             const nextW = Math.ceil(baseW * currentScale);
             const nextH = Math.ceil(baseH * currentScale);
-            const vf = (panel.screen || screen).visibleFrame;
+            const vf = getActiveScreen().visibleFrame;
             const ny = Math.max(vf.origin.y + 12, Math.round(topY - nextH));
             panel.setFrameDisplay($.NSMakeRect(curFrame.origin.x, ny, nextW, nextH), true);
             webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
@@ -251,13 +279,14 @@ function run(argv) {
   webview.loadHTMLStringBaseURL(html, $());
   panel.contentView.addSubview(webview);
 
-  // Safety show timer in case fitSize arrives late (<120ms)
+  // Safety show timer in case fitSize arrives late (<140ms)
   const showFallback = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.14, false, () => {
     if (!shown) {
       shown = true;
       panel.orderFrontRegardless;
     }
   });
-  void showFallback;
+  // Retain ObjC delegates, timers, and views explicitly so JavaScriptCore GC never collects them during app.run
+  globalThis.__agPinKeepAlive = { panel, webview, controller, trackArea, ucc, cfg, showFallback };
   app.run;
 }

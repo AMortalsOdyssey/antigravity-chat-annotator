@@ -45,12 +45,25 @@
     const nodes = [];
     const doc = rootEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
     if (doc && typeof doc.createTreeWalker === 'function') {
-      const SHOW_TEXT = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
-      const walker = doc.createTreeWalker(rootEl, SHOW_TEXT, {
+      // Visit both ELEMENT and TEXT so ignored subtrees are rejected in O(1) without walking up ancestors per text node!
+      const SHOW_BOTH =
+        typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT : 5;
+      const walker = doc.createTreeWalker(rootEl, SHOW_BOTH, {
         acceptNode(n) {
-          if (!n || !n.nodeValue) return 2; // FILTER_REJECT
-          if (hasIgnoredAncestor(n, rootEl)) return 2;
-          return 1; // FILTER_ACCEPT
+          if (!n) return 2; // FILTER_REJECT
+          if (n.nodeType === 1) {
+            if (isIgnoredElement(n)) return 2; // FILTER_REJECT entire subtree
+            const pe = n.parentElement;
+            if (pe && pe.tagName === 'DETAILS' && !pe.open && n.tagName !== 'SUMMARY') return 2;
+            return 3; // FILTER_SKIP element itself, descend into children
+          }
+          if (n.nodeType === 3) {
+            if (!n.nodeValue) return 2;
+            const pe = n.parentElement;
+            if (pe && pe.tagName === 'DETAILS' && !pe.open) return 2;
+            return 1; // FILTER_ACCEPT
+          }
+          return 2;
         },
       });
       let cur;

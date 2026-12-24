@@ -601,12 +601,28 @@ export function createDesktopPinManager({
         html,
       });
       const child = spawnImpl('osascript', ['-l', 'JavaScript', MACOS_JXA_PATH, payloadFile], {
-        stdio: 'ignore',
+        stdio: ['ignore', 'ignore', 'pipe'],
         detached: true,
       });
+      let errBuf = '';
+      child.stderr?.on?.('data', (chunk) => {
+        if (errBuf.length < 1024) errBuf += String(chunk || '');
+      });
+      const detachErr = setTimeout(() => {
+        try {
+          child.stderr?.destroy?.();
+        } catch {}
+      }, 3000);
+      detachErr.unref?.();
       child.unref?.();
       activePins.set(pinId, { child, createdAt: Date.now() });
-      child.on?.('exit', () => activePins.delete(pinId));
+      child.on?.('exit', (code) => {
+        clearTimeout(detachErr);
+        activePins.delete(pinId);
+        if (code && code !== 0 && errBuf.trim()) {
+          log(`[chat-annotator] macOS desktop pin exited (${code}): ${errBuf.trim()}`);
+        }
+      });
       child.on?.('error', (err) => {
         activePins.delete(pinId);
         log(`[chat-annotator] macOS desktop pin error: ${err?.message || err}`);
