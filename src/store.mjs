@@ -19,7 +19,8 @@ export const COLOR_META = Object.freeze({
 
 export const DEFAULT_SETTINGS = Object.freeze({
   schemaVersion: SCHEMA_VERSION,
-  autoHighlight: true,
+  autoHighlight: false,
+  autoModeUserPicked: false,
   defaultColor: 'amber',
   defaultStyle: 'marker',
   styleUserPicked: false,
@@ -470,7 +471,16 @@ export function createAnnotationStore({ dataDir = null } = {}) {
   function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     const out = { ...DEFAULT_SETTINGS, ...(base && typeof base === 'object' ? base : {}) };
     if (!raw || typeof raw !== 'object') return out;
-    if (typeof raw.autoHighlight === 'boolean') out.autoHighlight = raw.autoHighlight;
+    if (typeof raw.autoModeUserPicked === 'boolean') out.autoModeUserPicked = raw.autoModeUserPicked;
+    if (typeof raw.autoHighlight === 'boolean') {
+      // One-time v1.9.0 migration: older unpicked autoHighlight=true shifts cleanly to default quick-mark mode (false);
+      // explicit user toggles (autoModeUserPicked=true) are always preserved!
+      if (raw.autoModeUserPicked === true || out.autoModeUserPicked === true || raw.autoHighlight === false) {
+        out.autoHighlight = raw.autoHighlight;
+      } else {
+        out.autoHighlight = false;
+      }
+    }
     if (raw.defaultColor !== undefined && VALID_COLORS.includes(String(raw.defaultColor).toLowerCase())) {
       out.defaultColor = String(raw.defaultColor).toLowerCase();
     }

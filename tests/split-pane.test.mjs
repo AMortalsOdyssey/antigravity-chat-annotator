@@ -97,7 +97,7 @@ test('split-pane horizontal acceptance: both left & right panes render marker, w
       const badges = Array.from(document.querySelectorAll('.ag-ann-margin-badge'));
       const badgeLefts = badges.map((b) => Math.round(b.getBoundingClientRect().left)).sort((a, b) => a - b);
 
-      // 1. Select & auto-highlight inside RIGHT pane (conv-right)
+      // 1. Select inside RIGHT pane (conv-right): default Quick-Mark mode must NOT auto-highlight; clicking Quick-Mark pill highlights in conv-right!
       const r3 = document.getElementById('r3');
       const rangeR = document.createRange();
       rangeR.setStart(r3.firstChild, 7);
@@ -106,7 +106,11 @@ test('split-pane horizontal acceptance: both left & right panes render marker, w
       sel.removeAllRanges();
       sel.addRange(rangeR);
       r3.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 160));
+      await new Promise((r) => setTimeout(r, 120));
+      const quickMarkAppearedInRight = Boolean(document.querySelector('.ag-ann-quick-mark'));
+      const noAccidentalAutoInRight = window.__agChatAnnotator.getState().allResolvedCount === 4;
+      document.querySelector('.ag-ann-quick-mark')?.click();
+      await new Promise((r) => setTimeout(r, 140));
 
       const stAfterRightDrag = window.__agChatAnnotator.getState();
       const markerAmberAfterDrag = CSS.highlights.get('ag-ann-hl-marker-amber')?.size || 0;
@@ -147,6 +151,8 @@ test('split-pane horizontal acceptance: both left & right panes render marker, w
         wcPaths0,
         badgeCount: badges.length,
         badgeLefts,
+        quickMarkAppearedInRight,
+        noAccidentalAutoInRight,
         activeAfterRightDrag: stAfterRightDrag.conversationId,
         allResolvedAfterDrag: stAfterRightDrag.allResolvedCount,
         markerAmberAfterDrag,
@@ -180,7 +186,9 @@ test('split-pane horizontal acceptance: both left & right panes render marker, w
   assert.ok(r.wcPaths0 >= 2, 'watercolor strokes must render in BOTH panes');
   assert.equal(r.badgeCount, 2, 'both panes must show their own comment margin badge');
   assert.ok(r.badgeLefts[0] < 720 && r.badgeLefts[1] > 1300, `badges must sit at each pane right edge (got ${JSON.stringify(r.badgeLefts)})`);
-  assert.equal(r.activeAfterRightDrag, 'conv-right', 'dragging in right pane must activate and save to conv-right');
+  assert.equal(r.quickMarkAppearedInRight, true, 'selecting text in right pane must float Quick-Mark pill');
+  assert.equal(r.noAccidentalAutoInRight, true, 'default Quick-Mark mode must not auto-highlight before click');
+  assert.equal(r.activeAfterRightDrag, 'conv-right', 'clicking Quick-Mark in right pane must activate and save to conv-right');
   assert.equal(r.allResolvedAfterDrag, 5);
   assert.equal(r.markerAmberAfterDrag, 3);
   assert.equal(r.leftPopOpen, true, 'clicking highlight in left pane must open Popover even while right pane was active');

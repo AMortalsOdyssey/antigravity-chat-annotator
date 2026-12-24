@@ -195,7 +195,8 @@ test('reuses native Lexical Quote pills (contextScopeItemMention), supports batc
       sel.addRange(r1);
       document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 80));
-      document.querySelector('.ag-ann-tb-btn')?.click();
+      // Press 'c' while Quick-Mark pill is visible to open the new-comment popover
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 100));
 
       const mentions = window.__lexCapturedMentions();

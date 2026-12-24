@@ -99,11 +99,56 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
       const pThird = document.getElementById('p-third');
       const originalTextNode = pAuto.firstChild;
 
-      // 1. Default brush MUST be 'marker' (background color), autoHighlight=true, syncNativeQuote=false!
+      // 1. Default mode MUST be Quick-Mark (autoHighlight=false), brush='marker', syncNativeQuote=false!
+      const initialAutoHighlight = window.__agChatAnnotator.getState().settings.autoHighlight;
       const initialDefaultStyle = window.__agChatAnnotator.getState().settings.defaultStyle;
       const initialSyncNativeQuote = window.__agChatAnnotator.getState().settings.syncNativeQuote;
 
       const sel = window.getSelection();
+      // 1a. In default Quick-Mark mode, selecting text must NOT auto-highlight; only floats enlarged 26×26px .ag-ann-quick-mark pill!
+      const rDefault = document.createRange();
+      rDefault.setStart(pThird.firstChild, 0);
+      rDefault.setEnd(pThird.firstChild, 12);
+      sel.removeAllRanges();
+      sel.addRange(rDefault);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      const countAfterDefaultDrag = window.__agChatAnnotator.getState().count;
+      const qmEl = document.querySelector('.ag-ann-quick-mark');
+      const quickMarkWidth = qmEl ? qmEl.offsetWidth : 0;
+
+      // Copying (⌘C) must silently dismiss Quick-Mark pill with zero highlight!
+      document.dispatchEvent(new Event('copy', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 40));
+      const quickMarkGoneAfterCopy = !document.querySelector('.ag-ann-quick-mark');
+
+      // Re-select and click Quick-Mark pill -> immediately highlights AND shows enlarged 26×26px × delete pill!
+      sel.removeAllRanges();
+      sel.addRange(rDefault);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.ag-ann-quick-mark')?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const countAfterQuickMarkClick = window.__agChatAnnotator.getState().count;
+      const qdAfterMark = document.querySelector('.ag-ann-quick-del');
+      const quickDelWidth = qdAfterMark ? qdAfterMark.offsetWidth : 0;
+      qdAfterMark?.click();
+      await new Promise(r => setTimeout(r, 90));
+      const countAfterQuickMarkUndoDel = window.__agChatAnnotator.getState().count;
+
+      // Switch to opt-in "划过即高亮" mode to verify drag auto-highlight, double-click safety, and native Quote/Side auto-cancel!
+      window.__agChatAnnotator.updateSettings({ autoHighlight: true });
+
+      // Double-click (detail >= 2) must NEVER auto-highlight even when autoHighlight=true!
+      sel.removeAllRanges();
+      sel.addRange(rDefault);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, detail: 2 }));
+      await new Promise(r => setTimeout(r, 120));
+      const countAfterDblClickInAuto = window.__agChatAnnotator.getState().count;
+      const quickMarkOnDblClick = Boolean(document.querySelector('.ag-ann-quick-mark'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(r => setTimeout(r, 40));
+
       // 1b. Clicking native Quote ⌘L or Side Question ⌘E (or pressing ⌘E) MUST auto-cancel freshly auto-created highlight!
       const rQuote = document.createRange();
       rQuote.setStart(pThird.firstChild, 0);
@@ -315,8 +360,17 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
 
       document.title = 'V17_FUNC_OK:' + JSON.stringify({
         errors,
+        initialAutoHighlight,
         initialDefaultStyle,
         initialSyncNativeQuote,
+        countAfterDefaultDrag,
+        quickMarkWidth,
+        quickMarkGoneAfterCopy,
+        countAfterQuickMarkClick,
+        quickDelWidth,
+        countAfterQuickMarkUndoDel,
+        countAfterDblClickInAuto,
+        quickMarkOnDblClick,
         countBeforeNativeQuote,
         countAfterNativeQuote,
         countAfterNativeSide,
@@ -363,15 +417,24 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
 </html>`;
 
   fs.writeFileSync(htmlPath, html, 'utf8');
-  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=5500', '--dump-dom', `file://${htmlPath}`]);
+  const dump = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=8500', '--dump-dom', `file://${htmlPath}`]);
   const m = dump.stdout.match(/<title>V17_FUNC_OK:([^<]+)<\/title>/);
   assert.ok(m, 'v1.7.0 functional report missing');
   const r = JSON.parse(m[1]);
 
   assert.deepEqual(r.errors, []);
+  assert.equal(r.initialAutoHighlight, false, 'default mode must be non-intrusive Quick-Mark (autoHighlight=false)');
   assert.equal(r.initialDefaultStyle, 'marker', 'default brush must be calm background marker');
   assert.equal(r.initialSyncNativeQuote, false, 'syncNativeQuote must default to false so native Quote leaves no unwanted highlight');
-  assert.equal(r.countBeforeNativeQuote, 1, 'drag should auto-highlight initially');
+  assert.equal(r.countAfterDefaultDrag, 0, 'dragging in default Quick-Mark mode must NOT auto-highlight');
+  assert.ok(r.quickMarkWidth >= 26, `Quick-Mark pill must be >= 26px wide (got ${r.quickMarkWidth})`);
+  assert.equal(r.quickMarkGoneAfterCopy, true, 'copying text must silently dismiss Quick-Mark pill');
+  assert.equal(r.countAfterQuickMarkClick, 1, 'clicking Quick-Mark pill must immediately create highlight');
+  assert.ok(r.quickDelWidth >= 26, `Quick-Delete × pill must be >= 26px wide (got ${r.quickDelWidth})`);
+  assert.equal(r.countAfterQuickMarkUndoDel, 0, 'clicking enlarged × right after Quick-Mark must delete highlight');
+  assert.equal(r.countAfterDblClickInAuto, 0, 'double-clicking must NOT auto-highlight even in autoHighlight mode');
+  assert.equal(r.quickMarkOnDblClick, true, 'double-clicking should offer subtle Quick-Mark pill instead of accidental highlight');
+  assert.equal(r.countBeforeNativeQuote, 1, 'drag in opt-in autoHighlight mode should auto-highlight initially');
   assert.equal(r.countAfterNativeQuote, 0, 'clicking native Quote ⌘L must auto-cancel the fresh auto-highlight');
   assert.equal(r.countAfterNativeSide, 0, 'clicking native Side Question ⌘E must auto-cancel the fresh auto-highlight');
   assert.equal(r.countAfterCmdE, 0, 'pressing ⌘E (Side Question) must auto-cancel the fresh auto-highlight');
@@ -481,9 +544,20 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
       if ('${openMode}' === 'hover-del') {
         const p1 = document.getElementById('p1');
         const r = p1.getBoundingClientRect();
-        // Hover over p1's marker highlight to display hover emphasis + tiny top-right × pill!
+        // Hover over p1's marker highlight to display hover emphasis + enlarged 26×26px top-right × pill!
         p1.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.left + 320, clientY: r.top + 12 }));
         await new Promise(r => setTimeout(r, 100));
+      } else if ('${openMode}' === 'quick-mark') {
+        const p1 = document.getElementById('p1');
+        const textNode = p1.lastChild;
+        const range = document.createRange();
+        range.setStart(textNode, 1);
+        range.setEnd(textNode, 18);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(range);
+        p1.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 120));
       } else {
         window.__agChatAnnotator.toggleDrawer(true);
         await new Promise(r => setTimeout(r, 60));
@@ -493,6 +567,7 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
       document.title = 'VIS17_OK:' + JSON.stringify({
         paintPaths: document.querySelectorAll('#ag-chat-annotator-paint-layer svg path').length,
         quickDelVisible: Boolean(document.querySelector('.ag-ann-quick-del')),
+        quickMarkVisible: Boolean(document.querySelector('.ag-ann-quick-mark')),
         hoverHlActive: CSS.highlights.has('ag-ann-hl-hover'),
         settingsOpen: Boolean(document.querySelector('.ag-ann-settings') && getComputedStyle(document.querySelector('.ag-ann-settings')).display !== 'none'),
         docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
@@ -502,6 +577,16 @@ test('v1.7.0 visual QA screenshots: Light mode (soft unified watercolor across b
 </body>
 </html>`;
   }
+
+  const pngQuickMark = path.join(SCRATCH, 'v19-quick-mark-light.png');
+  fs.writeFileSync(htmlPath, makeVisualPage('light', 'quick-mark'), 'utf8');
+  const d0 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);
+  await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', `--screenshot=${pngQuickMark}`, `file://${htmlPath}`]);
+  const m0 = d0.stdout.match(/<title>VIS17_OK:([^<]+)<\/title>/);
+  assert.ok(m0, 'Quick-Mark visual QA report missing');
+  const r0 = JSON.parse(m0[1]);
+  assert.equal(r0.quickMarkVisible, true, 'Light visual screenshot must capture enlarged 26×26px Quick-Mark pen pill');
+  assert.equal(r0.docOverflowX, 0);
 
   fs.writeFileSync(htmlPath, makeVisualPage('light', 'hover-del'), 'utf8');
   const d1 = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1440,900', '--virtual-time-budget=3500', '--dump-dom', `file://${htmlPath}`]);

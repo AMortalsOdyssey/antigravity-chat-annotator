@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 
 export const RPC_BINDING_NAME = '__agChatAnnotatorRpc';
 export const MAX_RPC_PAYLOAD_BYTES = 256 * 1024;
-export const CLIENT_VERSION = '1.8.1';
+export const CLIENT_VERSION = '1.9.0';
 const CLIENT_DIR = path.join(__dirname, 'client');
 const CLIENT_FILES = ['styles.css', 'anchor-engine.js', 'annotator-client.js'];
 

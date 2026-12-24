@@ -136,6 +136,7 @@
       'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
     caretDown: 'M6 9l6 6 6-6',
     back: 'M15 18l-6-6 6-6',
+    highlighter: 'M15.2 4.8l4 4L9.4 18.6 4.5 20l1.4-4.9L15.2 4.8z M12.8 7.2l4 4',
   };
 
   function el(tag, attrs, text) {
@@ -186,7 +187,8 @@
 
   function loadSettings() {
     const defaults = {
-      autoHighlight: true,
+      autoHighlight: false,
+      autoModeUserPicked: false,
       defaultColor: 'amber',
       defaultStyle: 'marker',
       styleUserPicked: false,
@@ -199,7 +201,14 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          if (typeof parsed.autoHighlight === 'boolean') defaults.autoHighlight = parsed.autoHighlight;
+          // Migrate unpicked v1.6–v1.8 autoHighlight=true default cleanly to non-intrusive Quick-Mark mode (false);
+          // preserve explicit user mode toggles (autoModeUserPicked=true)!
+          if (parsed.autoModeUserPicked === true && typeof parsed.autoHighlight === 'boolean') {
+            defaults.autoHighlight = parsed.autoHighlight;
+            defaults.autoModeUserPicked = true;
+          } else if (parsed.autoHighlight === false) {
+            defaults.autoHighlight = false;
+          }
           if (COLOR_LABEL[parsed.defaultColor]) defaults.defaultColor = parsed.defaultColor;
           // Migrate unpicked v1.6.0 watercolor default smoothly to calm 'marker'; preserve explicit user picks!
           if (parsed.styleUserPicked === true && BRUSH_LABEL[parsed.defaultStyle]) {
@@ -917,10 +926,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '1.8.1', latestVersion: BOOT.version || '1.8.1', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '1.9.0', latestVersion: BOOT.version || '1.9.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, currentVersion: BOOT.version || '1.8.1', message: '本地预览模式不支持在线更新' };
+          return { ok: true, updated: false, currentVersion: BOOT.version || '1.9.0', message: '本地预览模式不支持在线更新' };
         }
         if (action === 'list') {
           const c = db[params.conversationId] || {
@@ -1224,8 +1233,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '1.8.1',
-      latestVersion: BOOT.version || '1.8.1',
+      currentVersion: BOOT.version || '1.9.0',
+      latestVersion: BOOT.version || '1.9.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -1328,6 +1337,9 @@
     }
 
     function updateSettings(patch) {
+      if (patch && typeof patch.autoHighlight === 'boolean') {
+        patch = { ...patch, autoModeUserPicked: true };
+      }
       if (patch && patch.defaultStyle && BRUSH_LABEL[patch.defaultStyle]) {
         patch = { ...patch, styleUserPicked: true };
       }
@@ -1351,7 +1363,7 @@
         if (!remote || typeof remote !== 'object') return;
         if (remote._persisted) {
           let changed = false;
-          for (const key of ['autoHighlight', 'defaultColor', 'defaultStyle', 'styleUserPicked', 'syncNativeQuote', 'quoteSyncUserPicked', 'updateMode']) {
+          for (const key of ['autoHighlight', 'autoModeUserPicked', 'defaultColor', 'defaultStyle', 'styleUserPicked', 'syncNativeQuote', 'quoteSyncUserPicked', 'updateMode']) {
             if (remote[key] !== undefined && remote[key] !== settings[key]) {
               settings[key] = remote[key];
               changed = true;
@@ -1905,7 +1917,7 @@
       activeHoverEntry = entry;
       setHoverHighlightRange(entry.range);
 
-      // Position tiny 18px × 18px × button right at top-right corner of the targeted highlight line!
+      // Position enlarged 26×26px (42×42px hit box) × button at top-right corner of the targeted highlight line!
       const rect = anchorRect || pickBestSelectionRect(entry.range);
       if (rect && (rect.width > 0 || rect.height > 0)) {
         if (!quickDelEl) {
@@ -1915,7 +1927,7 @@
             'aria-label': '快速删除高亮',
             title: '删除此标记（快捷键 D / Backspace）',
           });
-          quickDelEl.appendChild(svgIcon('close', 9));
+          quickDelEl.appendChild(svgIcon('close', 12));
           quickDelEl.addEventListener('mouseenter', () => {
             pointerOnQuickDel = true;
             if (hoverLeaveTimer) {
@@ -1941,7 +1953,7 @@
           clearHoverFocus();
           deleteWithUndo(targetAnn, cid);
         };
-        const pos = clampPosition(rect.right - 6, rect.top - 10, 18, 18);
+        const pos = clampPosition(rect.right - 2, rect.top - 16, 26, 26);
         quickDelEl.style.left = `${pos.left}px`;
         quickDelEl.style.top = `${pos.top}px`;
       }
@@ -2160,7 +2172,7 @@
       if (!toolbarEl || !pendingSelection?.range) return;
       let rect;
       try {
-        rect = pickBestSelectionRect(pendingSelection.range);
+        rect = pickLastLineRect(pendingSelection.range) || pickBestSelectionRect(pendingSelection.range);
       } catch {
         closeToolbar();
         return;
@@ -2170,54 +2182,66 @@
         return;
       }
       pendingSelection.rect = rect;
-      const bw = toolbarEl.offsetWidth || 184;
-      const bh = toolbarEl.offsetHeight || 36;
-      const preferredTop = rect.top - bh - 10;
-      const top = preferredTop >= 14 ? preferredTop : Math.min((win.innerHeight || 800) - bh - 96, rect.bottom + 48);
-      const pos = clampPosition(rect.left + rect.width / 2 - bw / 2, top, bw, bh);
+      const bw = toolbarEl.offsetWidth || 26;
+      const bh = toolbarEl.offsetHeight || 26;
+      const pos = clampPosition(rect.right - 2, rect.top - 16, bw, bh);
       toolbarEl.style.left = `${pos.left}px`;
       toolbarEl.style.top = `${pos.top}px`;
     }
 
-    function openToolbarForSelection(range, anchor, rect) {
+    function openToolbarForSelection(captured) {
+      if (!captured?.range || !captured?.anchor) return;
       clearHoverFocus();
       closeToolbar();
-      pendingSelection = { range, anchor, rect };
+      pendingSelection = {
+        range: captured.range,
+        anchor: captured.anchor,
+        rect: captured.rect,
+        conversationId: captured.conversationId || currentConvId,
+        convEl: captured.convEl || getActivePane()?.convEl || null,
+      };
 
-      const bar = el('div', { class: 'ag-ann-toolbar ag-ann-glass', role: 'toolbar', 'aria-label': '标记工具条' });
-      bar.addEventListener('mousedown', (ev) => ev.preventDefault());
-
-      const swatches = el('div', { class: 'ag-ann-swatches' });
-      for (const c of COLORS) {
-        const btn = el('button', {
-          type: 'button',
-          class: 'ag-ann-swatch',
-          'data-color': c.id,
-          title: `高亮：${c.label}（快捷键 ${c.key}）`,
-          'aria-label': `高亮：${c.label}`,
-        });
-        btn.addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          await createFromPending(c.id, '');
-        });
-        swatches.appendChild(btn);
-      }
-      bar.appendChild(swatches);
-      bar.appendChild(el('span', { class: 'ag-ann-sep' }));
-
-      const cmtBtn = el('button', { type: 'button', class: 'ag-ann-tb-btn', title: '高亮并写评论（快捷键 C / Alt+C）' });
-      cmtBtn.appendChild(svgIcon('comment', 13));
-      cmtBtn.appendChild(el('span', null, '评论'));
-      cmtBtn.addEventListener('click', (ev) => {
+      const color = COLOR_LABEL[settings.defaultColor] ? settings.defaultColor : 'amber';
+      const styleLabel = BRUSH_LABEL[settings.defaultStyle] || '背景色';
+      const btn = el('button', {
+        type: 'button',
+        class: 'ag-ann-quick-mark',
+        'data-color': color,
+        'aria-label': `一键高亮（${COLOR_LABEL[color]} · ${styleLabel}）`,
+        title: `一键高亮（${COLOR_LABEL[color]} · ${styleLabel}）｜快捷键 1~4 上色 · C 写评论`,
+      });
+      btn.appendChild(svgIcon('highlighter', 13));
+      // Preserve live text selection on pointer/mousedown so click always highlights cleanly
+      btn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      });
+      btn.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+      });
+      btn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         const saved = pendingSelection;
-        closeToolbar();
-        if (saved) openNewCommentPopover(saved);
+        if (!saved) return;
+        const targetCid = saved.conversationId || currentConvId;
+        const dup = getAnnotationsForConv(targetCid).find(
+          (a) =>
+            a.anchor?.exact === saved.anchor.exact &&
+            Math.abs((a.anchor?.textOffset ?? -1) - (saved.anchor.textOffset ?? -1)) <= 4
+        );
+        if (dup) {
+          closeToolbar();
+          try {
+            win.getSelection?.()?.removeAllRanges?.();
+          } catch {}
+          openExistingPopover(dup, saved.rect, { conversationId: targetCid, convEl: saved.convEl });
+          return;
+        }
+        await createFromPending(settings.defaultColor, '', { style: settings.defaultStyle, quickMark: true });
       });
-      bar.appendChild(cmtBtn);
 
-      portalEl.appendChild(bar);
-      toolbarEl = bar;
+      portalEl.appendChild(btn);
+      toolbarEl = btn;
       positionToolbar();
     }
 
@@ -2269,19 +2293,24 @@
         await refreshOpenViews();
         if (opts.quoteToComposer) {
           sendSingleToAgent(res.annotation, { savedToo: true, convEl: targetConvEl });
-        } else if (opts.autoMode) {
-          lastAutoCreated = {
-            id: res.annotation.id,
-            conversationId: targetCid,
-            convEl: targetConvEl,
-            exact: String(res.annotation.anchor?.exact || '').trim(),
-            ts: Date.now(),
-            baseQuotePills: countNativeQuotePills(doc),
-            baseSidePills: countSideQuestionPills(doc),
-            baseSideOpen: isSideQuestionOpen(doc),
-          };
-          startAutoCancelDomWatch();
-          // Immediately surface the tiny top-right × delete pill & D shortcut right on the freshly highlighted region!
+        } else if (opts.autoMode || opts.quickMark) {
+          if (opts.autoMode) {
+            lastAutoCreated = {
+              id: res.annotation.id,
+              conversationId: targetCid,
+              convEl: targetConvEl,
+              exact: String(res.annotation.anchor?.exact || '').trim(),
+              ts: Date.now(),
+              baseQuotePills: countNativeQuotePills(doc),
+              baseSidePills: countSideQuestionPills(doc),
+              baseSideOpen: isSideQuestionOpen(doc),
+            };
+            startAutoCancelDomWatch();
+          } else {
+            stopAutoCancelDomWatch();
+            lastAutoCreated = null;
+          }
+          // Surface the matching 26×26px top-right × delete badge right on the freshly highlighted region!
           const freshEntry =
             allResolvedEntries.find(
               (e) => e.annotation.id === res.annotation.id && e.conversationId === targetCid && (!targetConvEl || e.convEl === targetConvEl)
@@ -2677,7 +2706,7 @@
           e.stopPropagation();
           closeMenu();
           updateSettings({ autoHighlight: !settings.autoHighlight });
-          showToast(settings.autoHighlight ? '已开启「划过直接高亮」模式' : '已切换为「选中弹出工具条」模式');
+          showToast(settings.autoHighlight ? '已切换为「划过即高亮」模式' : '已切换为「点标高亮」模式（日常划选不误标）');
         });
         menu.appendChild(autoRow);
 
@@ -3443,10 +3472,10 @@
       if (!drawerEl) return;
       let topPx = 48;
       try {
-        const tb = doc.querySelector('[data-testid="title-menu-bar"], header.agy-titlebar');
+        const tb = doc.querySelector('[data-testid="title-menu-bar"], header.agy-titlebar, [data-testid*="titlebar"], [data-testid*="header-bar"]');
         if (tb) {
           const r = tb.getBoundingClientRect();
-          if (r.height > 10 && r.bottom > 10 && r.bottom < 100) {
+          if (r.top <= 4 && r.height > 10 && r.bottom > 10 && r.bottom < 100) {
             topPx = Math.max(48, Math.ceil(r.bottom) + 6);
           }
         }
@@ -3656,19 +3685,25 @@
 
       const g1 = el('div', { class: 'ag-ann-set-group' });
       g1.appendChild(el('div', { class: 'ag-ann-set-label' }, '划词触发模式'));
-      g1.appendChild(el('div', { class: 'ag-ann-set-desc' }, '开启「划过直接高亮」后，鼠标拖选文字松手即按默认笔刷直接高亮，点击高亮区域可切换颜色或写评论。'));
+      g1.appendChild(
+        el(
+          'div',
+          { class: 'ag-ann-set-desc' },
+          '「点标高亮」（默认）在划选或双击文字时仅浮现右上角迷你标记钮，点一下即可高亮，日常复制与引用零干扰；「划过即高亮」则拖选松手直接高亮。'
+        )
+      );
       const seg = el('div', { class: 'ag-ann-seg2' });
-      const autoBtn = el('button', { type: 'button' }, '划过直接高亮');
-      const manBtn = el('button', { type: 'button' }, '弹出工具条');
-      autoBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        updateSettings({ autoHighlight: true });
-      });
+      const manBtn = el('button', { type: 'button' }, '点标高亮');
+      const autoBtn = el('button', { type: 'button' }, '划过即高亮');
       manBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         updateSettings({ autoHighlight: false });
       });
-      seg.append(autoBtn, manBtn);
+      autoBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        updateSettings({ autoHighlight: true });
+      });
+      seg.append(manBtn, autoBtn);
       g1.appendChild(seg);
 
       const g2 = el('div', { class: 'ag-ann-set-group' });
@@ -3738,7 +3773,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       updHead.appendChild(el('span', { class: 'ag-ann-set-label' }, '插件版本与自动更新'));
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '1.8.1'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '1.9.0'}`);
       updHead.appendChild(updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, '数据与设置独立持久化在用户数据目录，升级或重装均不丢失。');
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -3849,7 +3884,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'notify') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '1.8.1';
+      const curVer = updateStatus.currentVersion || BOOT.version || '1.9.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       sc.updDesc.textContent =
         updateStatus.message ||
@@ -3947,7 +3982,7 @@
       s.penDot.setAttribute('data-color', settings.defaultColor);
       s.penLabel.textContent = settings.autoHighlight
         ? `划过高亮 · ${BRUSH_LABEL[settings.defaultStyle]}`
-        : `工具条 · ${BRUSH_LABEL[settings.defaultStyle]}`;
+        : `点标高亮 · ${BRUSH_LABEL[settings.defaultStyle]}`;
       if (isConvScope && resolvedCount > 0) {
         s.clearBtn.textContent = `清理已解决 (${resolvedCount})`;
         s.clearBtn.style.display = 'inline-flex';
@@ -3984,7 +4019,7 @@
                 ? '没有匹配该关键词的标记。'
                 : settings.autoHighlight
                   ? `在聊天正文中划选任意文字，将直接用「${BRUSH_LABEL[settings.defaultStyle]}」高亮。\n点击高亮区域可切换颜色、笔刷或写评论。`
-                  : '在聊天正文中划选任意文字即可标记或评论。\n选中后直接按 1~4 快速上色，按 C 写评论。'
+                  : `划选文字后点击右上角迷你标记钮即可用「${BRUSH_LABEL[settings.defaultStyle]}」高亮（也可按 1~4 上色、C 写评论）；日常双击与复制零干扰。`
           )
         );
       } else {
@@ -4296,7 +4331,7 @@
       };
     }
 
-    async function handleSelectionSettled(fromKeyboard = false) {
+    async function handleSelectionSettled(fromKeyboard = false, fromMultiClick = false) {
       if (destroyed || hubOpen) return;
       const captured = captureCurrentSelection();
       if (!captured) {
@@ -4307,7 +4342,7 @@
       if (targetPane) activatePane(targetPane);
       const targetCid = captured.conversationId || currentConvId;
 
-      if (settings.autoHighlight && !fromKeyboard) {
+      if (settings.autoHighlight && !fromKeyboard && !fromMultiClick) {
         // Avoid duplicating an already-highlighted exact span; open its Popover instead!
         const dup = getAnnotationsForConv(targetCid).find(
           (a) =>
@@ -4327,7 +4362,7 @@
         await createFromPending(settings.defaultColor, '', { style: settings.defaultStyle, autoMode: true });
         return;
       }
-      openToolbarForSelection(captured.range, captured.anchor, captured.rect);
+      openToolbarForSelection(captured);
     }
 
     // Passive, non-intrusive fallback jump when clicking a Quote pill whose native scroll didn't move
@@ -4566,8 +4601,22 @@
         if (ev.target?.closest?.(QUOTE_PILL_SEL)) return;
         const pane = findPaneForNode(ev.target);
         if (pane) activatePane(pane);
+        const isMultiClick = Number(ev.detail || 0) >= 2;
         if (selectionTimer) clearTimeout(selectionTimer);
-        selectionTimer = setTimeout(() => handleSelectionSettled(false), 55);
+        selectionTimer = setTimeout(() => handleSelectionSettled(false, isMultiClick), 55);
+      });
+
+      // Dismiss Quick-Mark badge silently when user copies (⌘C) or collapses selection
+      listen(doc, 'copy', () => {
+        if (toolbarEl) closeToolbar();
+      });
+
+      listen(doc, 'selectionchange', () => {
+        if (!toolbarEl) return;
+        const sel = win.getSelection?.();
+        if (!sel || sel.isCollapsed || String(sel.toString() || '').trim().length < 2) {
+          closeToolbar();
+        }
       });
 
       listen(doc, 'keyup', (ev) => {
@@ -4691,9 +4740,9 @@
                 convEl: pane?.convEl || hit.convEl,
               });
             } else if (activeHoverId && !pointerOnQuickDel) {
-              // If newly auto-highlighted & cursor is still right near the tiny × button, keep it stable!
+              // Keep quick-delete × button rock-steady while pointer travels from highlight onto the enlarged 26px pill!
               const qRect = quickDelEl?.getBoundingClientRect?.();
-              const nearBtn = qRect && Math.hypot(lastMouseX - (qRect.left + 9), lastMouseY - (qRect.top + 9)) <= 38;
+              const nearBtn = qRect && Math.hypot(lastMouseX - (qRect.left + 13), lastMouseY - (qRect.top + 13)) <= 52;
               if (!nearBtn) scheduleClearHoverFocus(220);
             }
           }, 40);
@@ -4818,7 +4867,7 @@
           const entry = activeHoverEntry || allResolvedEntries.find((e) => e.annotation.id === activeHoverId);
           const rect = entry ? pickLastLineRect(entry.range) : null;
           if (rect) {
-            const pos = clampPosition(rect.right - 6, rect.top - 10, 18, 18);
+            const pos = clampPosition(rect.right - 2, rect.top - 16, 26, 26);
             quickDelEl.style.left = `${pos.left}px`;
             quickDelEl.style.top = `${pos.top}px`;
           }
@@ -4897,7 +4946,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '1.8.1',
+      version: BOOT.version || '1.9.0',
       destroy,
       syncConversation,
       reanchorAll,

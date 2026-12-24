@@ -33,11 +33,21 @@ test('store resilience: settings.json persistence, .bak recovery on corrupt conv
     // 1. Settings persist outside plugin folder (immune to port changes & upgrades)
     const initial = store.getSettings();
     assert.equal(initial._persisted, false);
+    assert.equal(initial.autoHighlight, false, 'default mode must be non-intrusive Quick-Mark (autoHighlight=false)');
     assert.equal(initial.defaultStyle, 'marker');
     assert.equal(initial.updateMode, 'notify');
 
-    const saved = store.saveSettings({ defaultStyle: 'watercolor', defaultColor: 'sage', updateMode: 'auto', styleUserPicked: true });
+    // Legacy v1.8 settings.json with unpicked autoHighlight=true migrates cleanly to false
+    fs.writeFileSync(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({ schemaVersion: 1, autoHighlight: true, defaultColor: 'amber', defaultStyle: 'marker' }),
+      'utf8'
+    );
+    assert.equal(store.getSettings().autoHighlight, false, 'legacy unpicked autoHighlight=true must migrate to Quick-Mark default');
+
+    const saved = store.saveSettings({ autoHighlight: true, autoModeUserPicked: true, defaultStyle: 'watercolor', defaultColor: 'sage', updateMode: 'auto', styleUserPicked: true });
     assert.equal(saved._persisted, true);
+    assert.equal(saved.autoHighlight, true, 'explicit user autoHighlight=true pick must be preserved');
     assert.equal(saved.defaultStyle, 'watercolor');
     assert.equal(saved.defaultColor, 'sage');
     assert.equal(saved.updateMode, 'auto');

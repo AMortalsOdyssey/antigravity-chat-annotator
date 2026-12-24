@@ -1214,44 +1214,69 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 .ag-ann-hover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 11px; color: var(--ann-text-muted); }
 .ag-ann-hover-body { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 
-/* 9b. Tiny Top-Right Quick-Delete Pill (appears on hover & immediately after quick auto-highlight) */
+/* 9b. Enlarged Top-Right Floating Action Badges: Quick-Mark (on selection) & Quick-Delete × (on hover / post-highlight) */
+.ag-ann-quick-mark,
 .ag-ann-quick-del {
   position: fixed;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid rgba(15, 23, 42, 0.16);
-  background: rgba(255, 255, 255, 0.96);
+  border: 1.5px solid rgba(15, 23, 42, 0.16);
+  background: rgba(255, 255, 255, 0.97);
   color: #334155;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16), 0 1px 2px rgba(15, 23, 42, 0.08);
   cursor: pointer;
-  z-index: 9988;
-  transition: background 110ms ease, color 110ms ease, border-color 110ms ease, transform 110ms ease;
+  z-index: 9989;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease, box-shadow 110ms ease, transform 110ms ease;
   animation: ag-ann-pop 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+#ag-chat-annotator-portal[data-theme="dark"] .ag-ann-quick-mark,
 #ag-chat-annotator-portal[data-theme="dark"] .ag-ann-quick-del {
-  background: rgba(28, 30, 38, 0.94);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  background: rgba(30, 33, 42, 0.96);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #e2e8f0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.50);
 }
+/* Generous 42×42px invisible hit box around the crisp 26×26px visual pill */
+.ag-ann-quick-mark::before,
 .ag-ann-quick-del::before {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: -8px;
   border-radius: 999px;
 }
+
+/* Color-tinted Quick-Mark badge reflecting current default semantic highlight color */
+.ag-ann-quick-mark[data-color="amber"] { border-color: rgba(217, 138, 22, 0.52); color: var(--ann-amber); }
+.ag-ann-quick-mark[data-color="sage"] { border-color: rgba(26, 148, 100, 0.52); color: var(--ann-sage); }
+.ag-ann-quick-mark[data-color="cobalt"] { border-color: rgba(43, 110, 224, 0.52); color: var(--ann-cobalt); }
+.ag-ann-quick-mark[data-color="coral"] { border-color: rgba(212, 63, 90, 0.52); color: var(--ann-coral); }
+
+.ag-ann-quick-mark:hover {
+  color: #ffffff !important;
+  transform: scale(1.08);
+}
+.ag-ann-quick-mark[data-color="amber"]:hover { background: var(--ann-amber); border-color: var(--ann-amber); }
+.ag-ann-quick-mark[data-color="sage"]:hover { background: var(--ann-sage); border-color: var(--ann-sage); }
+.ag-ann-quick-mark[data-color="cobalt"]:hover { background: var(--ann-cobalt); border-color: var(--ann-cobalt); }
+.ag-ann-quick-mark[data-color="coral"]:hover { background: var(--ann-coral); border-color: var(--ann-coral); }
+.ag-ann-quick-mark:active {
+  transform: scale(0.95);
+}
+
 .ag-ann-quick-del:hover {
   background: var(--ann-coral);
   border-color: var(--ann-coral);
   color: #ffffff;
-  transform: scale(1.12);
+  transform: scale(1.08);
 }
 .ag-ann-quick-del:active {
-  transform: scale(0.92);
+  transform: scale(0.95);
 }
 
 /* 10. Centered Wide Overview Hub (Persistent Zero-Jitter Shell!) */
