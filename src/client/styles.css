@@ -1456,13 +1456,20 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 
 .ag-ann-nav-dot {
   position: fixed;
-  width: 6px;
-  height: 6px;
+  width: 4.5px;
+  height: 4.5px;
   border-radius: 50%;
   pointer-events: none;
   background: var(--ann-amber);
-  box-shadow: 0 0 0 1.5px var(--ann-surface-solid);
+  opacity: 0.88;
+  box-shadow: 0 0 0 1px var(--ann-surface-solid);
   z-index: 2147483001;
+}
+.ag-ann-nav-dot[data-kind="group"] {
+  width: 2.5px;
+  height: 10px;
+  border-radius: 999px;
+  opacity: 0.85;
 }
 .ag-ann-nav-dot[data-color="sage"] { background: var(--ann-sage); }
 .ag-ann-nav-dot[data-color="cobalt"] { background: var(--ann-cobalt); }

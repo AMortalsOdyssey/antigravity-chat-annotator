@@ -1463,10 +1463,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.0', latestVersion: BOOT.version || '2.6.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.1', latestVersion: BOOT.version || '2.6.1', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.0' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.1' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -2005,8 +2005,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.6.0',
-      latestVersion: BOOT.version || '2.6.0',
+      currentVersion: BOOT.version || '2.6.1',
+      latestVersion: BOOT.version || '2.6.1',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -3059,11 +3059,13 @@
         const paintedGroupEls = new Set();
         for (const [tIdx, color] of turnColors.entries()) {
           let targetBtn = nav.querySelector?.(`[data-testid="conversation-navigator-turn"][data-turn-index="${tIdx}"]`);
+          let isGroup = false;
           if (!targetBtn) {
             const grp = groupRanges.find((gr) => tIdx >= gr.start && tIdx <= gr.end);
             if (grp && !paintedGroupEls.has(grp.el)) {
               paintedGroupEls.add(grp.el);
               targetBtn = grp.el;
+              isGroup = true;
             }
           }
           if (!targetBtn) continue;
@@ -3072,10 +3074,16 @@
           const dot = el('span', {
             class: 'ag-ann-nav-dot',
             'data-color': color,
+            'data-kind': isGroup ? 'group' : 'turn',
             'aria-hidden': 'true',
           });
-          dot.style.left = `${Math.round(r.right - 5)}px`;
-          dot.style.top = `${Math.round(r.top + r.height / 2 - 3)}px`;
+          if (isGroup) {
+            dot.style.left = `${Math.round(r.right - 5)}px`;
+            dot.style.top = `${Math.round(r.top + r.height / 2 - 5)}px`;
+          } else {
+            dot.style.left = `${Math.round(r.right - 6)}px`;
+            dot.style.top = `${Math.round(r.top + r.height / 2 - 2.5)}px`;
+          }
           marginLayerEl.appendChild(dot);
           renderedCount += 1;
         }
@@ -5038,6 +5046,24 @@
       const nav = convView.querySelector?.('[data-testid="conversation-navigator"]');
       if (!nav) return false;
 
+      // Priority 1: Direct Antigravity native navigateTo(startStepIndex) — jumps in O(1) even into
+      // any intermediate turn collapsed inside an aggregated vertical chapter bar (conversation-navigator-group)!
+      const navMp = readNavFiberTurns(convView);
+      const exactStepFromTurn = Number.isInteger(navMp?.turns?.[turnIndex]?.startStepIndex)
+        ? navMp.turns[turnIndex].startStepIndex
+        : -1;
+      const targetStep =
+        exactStepFromTurn >= 0 ? exactStepFromTurn : Number.isInteger(stepIndex) && stepIndex >= 0 ? stepIndex : -1;
+      if (typeof navMp?.navigateTo === 'function' && targetStep >= 0) {
+        const prevLen = (convEl?.textContent || '').length;
+        try {
+          navMp.navigateTo(targetStep);
+          await waitForDomDelta(convEl, () => null, prevLen, '', token, 1200);
+          return true;
+        } catch {}
+      }
+
+      // Priority 2: Pure DOM fallback via visible turn button or aggregated chapter group button
       let turnBtn = nav.querySelector?.(`[data-testid="conversation-navigator-turn"][data-turn-index="${turnIndex}"]`);
       if (!turnBtn) {
         // Turn sits inside a collapsed chapter group button; match by chapter:<startStep> first if stepIndex known, else cumulative turn counts
@@ -6343,7 +6369,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.1'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -6383,7 +6409,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.6.0';
+              const ver = res.currentVersion || BOOT.version || '2.6.1';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -6521,7 +6547,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.1';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -7885,7 +7911,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.6.0',
+      version: BOOT.version || '2.6.1',
       destroy,
       syncConversation,
       reanchorAll,

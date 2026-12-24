@@ -279,6 +279,21 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
           updatedAt: '2026-12-24T08:00:00.000Z',
         },
         {
+          id: 'ann_native_navigate_to',
+          color: 'cobalt',
+          style: 'marker',
+          anchor: {
+            exact: '原生 navigateTo(320) 聚合竖线直达目标：无需展开 23 轮悬浮列表',
+            turnIndex: 14,
+            stepIndex: 410,
+            turnTotal: 96,
+          },
+          comments: [],
+          resolved: false,
+          createdAt: '2026-12-23T09:00:00.000Z',
+          updatedAt: '2026-12-23T09:00:00.000Z',
+        },
+        {
           id: 'ann_chapter_turn_jump',
           color: 'sage',
           style: 'marker',
@@ -396,6 +411,33 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
       }
     });
 
+    // Also mock Antigravity's native React fiber navigateTo(stepIndex) on <nav> for aggregated bar intermediate turn #15!
+    const fakeTurns = Array.from({ length: 96 }, (_, i) => ({ startStepIndex: i * 30, startTimeMs: 1798000000000 + i * 60000 }));
+    fakeTurns[14] = { startStepIndex: 410, startTimeMs: 1798000840000 };
+    nav.__reactFiber$mock = {
+      memoizedProps: {
+        turns: fakeTurns,
+        navigateTo: (stepIdx) => {
+          window.__nativeNavigateToCalls = window.__nativeNavigateToCalls || [];
+          window.__nativeNavigateToCalls.push(stepIdx);
+          if (stepIdx === 410) {
+            const div = document.createElement('div');
+            div.className = 'turn';
+            div.setAttribute('data-turn-index', '14');
+            div.innerHTML = '<div data-testid="user-message">Turn 15</div><p>原生 navigateTo(320) 聚合竖线直达目标：无需展开 23 轮悬浮列表。</p>';
+            list.insertBefore(div, list.firstChild);
+          } else if (stepIdx === 360 || stepIdx === 320) {
+            const div = document.createElement('div');
+            div.className = 'turn';
+            div.setAttribute('data-turn-index', '12');
+            div.innerHTML = '<div data-testid="user-message">Turn 13</div><p>第 13 轮章节直达目标：O(1) 经左侧导航跳过 Load older messages。</p>';
+            list.insertBefore(div, list.firstChild);
+          }
+        },
+      },
+      return: null,
+    };
+
     let clicks = 0;
     const btn = document.querySelector('[data-testid="load-older-messages-button"]');
     btn.addEventListener('click', () => {
@@ -441,16 +483,26 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     const sessionRows = Array.from(document.querySelectorAll('.ag-ann-card-session-name')).map((n) => n.textContent.trim());
     const turnPills = Array.from(document.querySelectorAll('.ag-ann-turn-pill')).map((n) => n.textContent.trim());
     const navDotCount = document.querySelectorAll('.ag-ann-nav-dot').length;
+    const navGroupTickCount = document.querySelectorAll('.ag-ann-nav-dot[data-kind="group"]').length;
     const drawer = document.querySelector('.ag-ann-drawer');
     const drawerOverflow = drawer ? drawer.scrollWidth - drawer.clientWidth : -1;
     const cardOverflows = Array.from(document.querySelectorAll('.ag-ann-card')).filter((c) => c.scrollWidth > c.clientWidth + 1).length;
 
-    // 0. Click the chapter-collapsed turnIndex=12 annotation -> must expand chapter & jump directly with ZERO Load older clicks!
+    // 0a. Click intermediate turn #15 inside aggregated vertical bar -> must call native navigateTo(410) directly!
+    const nativeNavCard = Array.from(document.querySelectorAll('.ag-ann-card')).find((c) => c.textContent.includes('聚合竖线直达目标'));
+    nativeNavCard.querySelector('.ag-ann-card-quote').click();
+    await wait(550);
+    const nativeNavCallsAfter15 = (window.__nativeNavigateToCalls || []).slice();
+    const popTurnPillAfter15 = document.querySelector('.ag-ann-popover .ag-ann-turn-pill')?.textContent?.trim() || '';
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(100);
+
+    // 0b. Click turnIndex=12 inside aggregated chapter -> must jump directly with ZERO Load older clicks!
     const chapterCard = Array.from(document.querySelectorAll('.ag-ann-card')).find((c) => c.textContent.includes('第 13 轮章节直达'));
     chapterCard.querySelector('.ag-ann-card-quote').click();
     await wait(650);
-    const chapterExpanded = Boolean(window.__chapterExpanded);
-    const navTurn12Clicked = Boolean(window.__navTurn12Clicked);
+    const chapterExpanded = Boolean(window.__chapterExpanded) || (window.__nativeNavigateToCalls || []).includes(360);
+    const navTurn12Clicked = Boolean(window.__navTurn12Clicked) || (window.__nativeNavigateToCalls || []).includes(360);
     const loadClicksDuringTurnJump = window.__loadOlderClicks || 0;
     const popTurnPillAfterTurnJump = document.querySelector('.ag-ann-popover .ag-ann-turn-pill')?.textContent?.trim() || '';
 
@@ -490,6 +542,9 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
       sessionRows,
       turnPills,
       navDotCount,
+      navGroupTickCount,
+      nativeNavCallsAfter15,
+      popTurnPillAfter15,
       chapterExpanded,
       navTurn12Clicked,
       loadClicksDuringTurnJump,
@@ -527,12 +582,15 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     const res = JSON.parse(decoded);
 
     assert.deepEqual(res.errors, [], `zero runtime JS errors expected (got ${JSON.stringify(res.errors)})`);
-    assert.equal(res.sessionRows.length, 4, 'all 4 drawer cards must display a Session Name row');
+    assert.equal(res.sessionRows.length, 5, 'all 5 drawer cards must display a Session Name row');
     for (const s of res.sessionRows) {
       assert.equal(s, 'Merge And Refine Feishu Documents');
     }
-    assert.ok(res.turnPills.includes('#13'), `drawer must show #13 turn pill (got ${JSON.stringify(res.turnPills)})`);
-    assert.ok(res.navDotCount >= 1, `left navigator rail must render colored highlight dot (got ${res.navDotCount})`);
+    assert.ok(res.turnPills.includes('#13') && res.turnPills.includes('#15'), `drawer must show #13 and #15 turn pills (got ${JSON.stringify(res.turnPills)})`);
+    assert.ok(res.navDotCount >= 1, `left navigator rail must render colored highlight indicator (got ${res.navDotCount})`);
+    assert.equal(res.navGroupTickCount, 1, 'multiple highlights inside one aggregated vertical bar must deduplicate into 1 sleek vertical group tick');
+    assert.ok(res.nativeNavCallsAfter15.includes(410), `must invoke native navigateTo(410) for intermediate turn #15 inside aggregated bar (got ${JSON.stringify(res.nativeNavCallsAfter15)})`);
+    assert.equal(res.popTurnPillAfter15, '#15', 'popover must show #15 turn pill after native navigateTo jump');
     assert.equal(res.chapterExpanded, true, 'turnIndex=12 inside collapsed chapter must expand chapter group');
     assert.equal(res.navTurn12Clicked, true, 'turnIndex=12 must click exact navigator turn button');
     assert.equal(res.loadClicksDuringTurnJump, 0, 'O(1) navigator turn jump must not require Load older messages');
