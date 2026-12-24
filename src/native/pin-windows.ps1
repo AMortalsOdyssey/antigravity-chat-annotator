@@ -276,4 +276,25 @@ $win.Add_PreviewMouseWheel({
   $e.Handled = $true
 })
 
+# Parent daemon liveness watchdog so orphaned pins never linger after Antigravity or daemon exits
+$parentPid = 0
+if ($p.PSObject.Properties.Name -contains 'parentPid') {
+  [void][int]::TryParse([string]$p.parentPid, [ref]$parentPid)
+}
+if ($parentPid -gt 1) {
+  $hb = New-Object System.Windows.Threading.DispatcherTimer
+  $hb.Interval = [TimeSpan]::FromSeconds(8)
+  $hb.Add_Tick({
+    try {
+      $proc = Get-Process -Id $parentPid -ErrorAction Stop
+      if ($proc.HasExited) { $hb.Stop(); $win.Close() }
+    } catch {
+      $hb.Stop()
+      $win.Close()
+    }
+  })
+  $hb.Start()
+  $win.Add_Closed({ try { $hb.Stop() } catch {} })
+}
+
 $null = $win.ShowDialog()

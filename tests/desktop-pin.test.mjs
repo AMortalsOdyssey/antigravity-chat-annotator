@@ -129,6 +129,42 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
   const lr = linMgr.pin({ text: 'linux pin', width: 360, height: 110 });
   assert.equal(lr.mode, 'inpage-fallback');
   assert.equal(lr.payload.text, 'linux pin');
+
+  // 5. v2.4.1 zero-ghost-window guards: parentPid injection, PID registry persistence/cleanup, and JXA crash/watchdog hardening
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-pin-reg-'));
+  let fakePid = 91001;
+  const regSpawned = [];
+  const regMgr = createDesktopPinManager({
+    platform: 'darwin',
+    dataDir: tmpDataDir,
+    spawnImpl: (cmd, args) => {
+      const c = new EventEmitter();
+      c.pid = fakePid++;
+      c.killed = false;
+      c.kill = () => { c.killed = true; };
+      c.unref = () => {};
+      regSpawned.push({ cmd, args, child: c });
+      return c;
+    },
+  });
+  regMgr.pin({ text: 'ghost guard test', width: 360, height: 120 });
+  const regPayload = JSON.parse(fs.readFileSync(regSpawned[0].args[3], 'utf8'));
+  assert.equal(regPayload.parentPid, process.pid, 'macOS pin payload must include daemon parentPid for liveness watchdog');
+  const pidFile = path.join(tmpDataDir, '.active-pins.json');
+  assert.ok(fs.existsSync(pidFile), '.active-pins.json must persist active pin PIDs');
+  const regJson = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+  assert.deepEqual(regJson.pids, [91001]);
+  regMgr.closeAll();
+  assert.equal(fs.existsSync(pidFile), false, 'closeAll must clear .active-pins.json');
+  try { fs.unlinkSync(regSpawned[0].args[3]); } catch {}
+  fs.rmSync(tmpDataDir, { recursive: true, force: true });
+
+  const jxaSrc = fs.readFileSync(new URL('../src/native/pin-macos.jxa', import.meta.url), 'utf8');
+  assert.ok(jxaSrc.includes('panel.ignoresMouseEvents = true'), 'pin-macos.jxa must start click-through until rendered');
+  assert.ok(jxaSrc.includes('webViewWebContentProcessDidTerminate:'), 'pin-macos.jxa must self-terminate if WebContent crashes');
+  assert.ok(jxaSrc.includes('$.NSDictionary.dictionary'), 'pin-macos.jxa PNG copy must pass valid NSDictionary properties');
+  assert.ok(!jxaSrc.includes('representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $())'), 'must not pass nil $() to representationUsingTypeProperties');
+  assert.ok(!jxaSrc.includes('evaluateJavaScriptCompletionHandler(code, $())'), 'must pass a real JS callback to evaluateJavaScriptCompletionHandler in JXA');
 });
 
 test('Chromium E2E + visual QA: zero-flash semantic block extraction (no half-cut letters), hover-only controls, lossless Original toggle, wheel vector zoom, and right-click Copy Image only', async () => {

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -554,10 +554,74 @@ export function createDesktopPinManager({
   maxWindows = MAX_PINNED_WINDOWS,
   platform = process.platform,
   spawnImpl = spawn,
+  dataDir = '',
   log = () => {},
 } = {}) {
   const activePins = new Map();
   const limit = Math.max(1, Number(maxWindows) || MAX_PINNED_WINDOWS);
+  const pidRegistryPath = dataDir ? path.join(dataDir, '.active-pins.json') : '';
+
+  function persistPinPids() {
+    if (!pidRegistryPath) return;
+    try {
+      const pids = [];
+      for (const entry of activePins.values()) {
+        const pid = Number(entry?.child?.pid || 0);
+        if (Number.isInteger(pid) && pid > 1) pids.push(pid);
+      }
+      if (pids.length === 0) {
+        if (fs.existsSync(pidRegistryPath)) fs.unlinkSync(pidRegistryPath);
+      } else {
+        fs.mkdirSync(path.dirname(pidRegistryPath), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(pidRegistryPath, JSON.stringify({ daemonPid: process.pid, pids, updatedAt: Date.now() }), { mode: 0o600 });
+      }
+    } catch {}
+  }
+
+  function safeKillPid(pid) {
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return false;
+    try {
+      process.kill(pid, 'SIGTERM');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function cleanupStalePins() {
+    let cleaned = 0;
+    // 1. Reap any persisted pin PIDs from a previous daemon run
+    if (pidRegistryPath && fs.existsSync(pidRegistryPath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(pidRegistryPath, 'utf8'));
+        const pids = Array.isArray(raw?.pids) ? raw.pids : [];
+        for (const p of pids) {
+          if (safeKillPid(Number(p))) cleaned += 1;
+        }
+      } catch {}
+      try {
+        fs.unlinkSync(pidRegistryPath);
+      } catch {}
+    }
+    // 2. On macOS, also reap any orphaned pin-macos.jxa processes (PPID=1) left behind by pre-v2.4.1 upgrades
+    if (platform === 'darwin' && spawnImpl === spawn) {
+      try {
+        const out = execFileSync('ps', ['-eo', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: 1500 });
+        for (const line of String(out || '').split('\n')) {
+          if (!line.includes('pin-macos.jxa')) continue;
+          const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+          if (!m) continue;
+          const pid = Number(m[1]);
+          const ppid = Number(m[2]);
+          if (ppid === 1 && safeKillPid(pid)) cleaned += 1;
+        }
+      } catch {}
+    }
+    if (cleaned > 0) {
+      log(`[chat-annotator] cleaned up ${cleaned} stale desktop pin process(es)`);
+    }
+    return cleaned;
+  }
 
   function evictOldestIfNeeded() {
     while (activePins.size >= limit) {
@@ -569,6 +633,7 @@ export function createDesktopPinManager({
         entry?.child?.kill?.('SIGTERM');
       } catch {}
     }
+    persistPinPids();
   }
 
   function writeTempPayload(obj) {
@@ -598,6 +663,7 @@ export function createDesktopPinManager({
         lang: norm.lang,
         screenX: norm.screenX,
         screenY: norm.screenY,
+        parentPid: process.pid,
         html,
       });
       const child = spawnImpl('osascript', ['-l', 'JavaScript', MACOS_JXA_PATH, payloadFile], {
@@ -606,15 +672,18 @@ export function createDesktopPinManager({
       });
       child.unref?.();
       activePins.set(pinId, { child, createdAt: Date.now() });
+      persistPinPids();
       log(`[chat-annotator] desktop pin spawned (id=${pinId}, pid=${child.pid || '?'}, size=${winW}x${winH})`);
       child.on?.('exit', (code, signal) => {
         activePins.delete(pinId);
+        persistPinPids();
         if ((code && code !== 0) || (signal && signal !== 'SIGTERM')) {
           log(`[chat-annotator] macOS desktop pin exited (id=${pinId}, code=${code}, signal=${signal})`);
         }
       });
       child.on?.('error', (err) => {
         activePins.delete(pinId);
+        persistPinPids();
         log(`[chat-annotator] macOS desktop pin error: ${err?.message || err}`);
       });
       return { ok: true, mode: 'desktop-macos', pinId, width: winW, height: winH };
@@ -625,6 +694,7 @@ export function createDesktopPinManager({
       const pal = PIN_PALETTE[norm.color] || PIN_PALETTE.amber;
       const payloadFile = writeTempPayload({
         ...norm,
+        parentPid: process.pid,
         strokeColor: norm.theme === 'dark' ? pal.darkStroke : pal.stroke,
         fillColor: norm.theme === 'dark' ? pal.darkFill : pal.lightFill,
       });
@@ -639,9 +709,14 @@ export function createDesktopPinManager({
       );
       child.unref?.();
       activePins.set(pinId, { child, createdAt: Date.now() });
-      child.on?.('exit', () => activePins.delete(pinId));
+      persistPinPids();
+      child.on?.('exit', () => {
+        activePins.delete(pinId);
+        persistPinPids();
+      });
       child.on?.('error', (err) => {
         activePins.delete(pinId);
+        persistPinPids();
         log(`[chat-annotator] Windows desktop pin error: ${err?.message || err}`);
       });
       return { ok: true, mode: 'desktop-windows', pinId, width: winW, height: winH };
@@ -664,11 +739,13 @@ export function createDesktopPinManager({
         entry?.child?.kill?.('SIGTERM');
       } catch {}
     }
+    persistPinPids();
   }
 
   return {
     pin,
     closeAll,
+    cleanupStalePins,
     getActiveCount: () => activePins.size,
   };
 }

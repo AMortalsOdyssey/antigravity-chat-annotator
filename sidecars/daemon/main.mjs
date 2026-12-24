@@ -105,7 +105,8 @@ if (!acquirePidLock()) {
 function boot() {
   const updater = createUpdateService({ dataDir: DATA_DIR, log });
   const hostConversations = createHostConversationClient({ log });
-  const desktopPin = createDesktopPinManager({ log });
+  const desktopPin = createDesktopPinManager({ dataDir: DATA_DIR, log });
+  desktopPin.cleanupStalePins();
   const injector = createInjector({ dataDir: DATA_DIR, updater, hostConversations, desktopPin, log });
   injector.start(3500);
   log(`[chat-annotator] daemon started (pid=${process.pid}, store=${injector.store.rootDir}, hostSync=${hostConversations.isConfigured()})`);
@@ -152,6 +153,9 @@ function boot() {
     clearTimeout(initialUpdTimer);
     clearInterval(periodicUpdTimer);
     log(`[chat-annotator] shutting down on ${signal}`);
+    try {
+      desktopPin.closeAll();
+    } catch {}
     try {
       await injector.stop();
     } catch {}

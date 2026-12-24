@@ -4,9 +4,17 @@
 // - Strict hover-only toolbar via native NSTrackingArea (active even when other apps are focused).
 // - Clean native right-click NSMenu with ONLY "复制图片 / Copy Image" (zero Safari Reload).
 // - Retina PNG image copy via WKWebView.takeSnapshotWithConfigurationCompletionHandler -> NSPasteboard.
+// - Zero-Ghost-Window Guarantees (v2.4.1):
+//   1) Starts with ignoresMouseEvents=true & alphaValue=0.01 until fitSize proves real DOM pixels rendered.
+//   2) 2.5s startup render watchdog auto-terminates if WKWebView fails to render.
+//   3) WKNavigationDelegate auto-terminates immediately on WebContent process termination or navigation error.
+//   4) Periodic heartbeat checks parent daemon liveness + live DOM height so a blank transparent NSPanel can NEVER linger.
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
 ObjC.import('Foundation');
+try {
+  ObjC.bindFunction('kill', ['int', ['int', 'int']]);
+} catch (e) {}
 
 function run(argv) {
   if (!argv || argv.length < 1) return;
@@ -28,7 +36,10 @@ function run(argv) {
   let baseW = Math.max(300, Math.min(640, Number(payload.width) || 480));
   let baseH = Math.max(76, Math.min(620, Number(payload.height) || 150));
   let currentScale = 1.0;
-  let shown = false;
+  let rendered = false;
+  let terminating = false;
+  let missedHeartbeats = 0;
+  const parentPid = Number.isInteger(Number(payload.parentPid)) && Number(payload.parentPid) > 1 ? Number(payload.parentPid) : 0;
   const isEn = payload.lang === 'en';
   const copyMenuTitle = isEn ? 'Copy Image' : '复制图片';
   const html = String(payload.html || '');
@@ -89,17 +100,53 @@ function run(argv) {
   panel.hidesOnDeactivate = false;
   panel.canHide = false;
   panel.releasedWhenClosed = false;
+  // CRITICAL: Start click-through & nearly invisible until WKWebView confirms real pixels rendered via fitSize!
+  panel.ignoresMouseEvents = true;
+  panel.alphaValue = 0.01;
   panel.collectionBehavior =
     $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary;
 
   let webview = null;
   let dragStartMouse = null;
   let dragStartOrigin = null;
+  let startupTimer = null;
+  let heartbeatTimer = null;
+  let activeSnapTimer = null;
+
+  function terminateCleanly() {
+    if (terminating) return;
+    terminating = true;
+    try {
+      panel.ignoresMouseEvents = true;
+      panel.alphaValue = 0;
+      panel.orderOut($());
+    } catch (e) {}
+    try {
+      if (startupTimer) startupTimer.invalidate;
+    } catch (e) {}
+    try {
+      if (heartbeatTimer) heartbeatTimer.invalidate;
+    } catch (e) {}
+    try {
+      if (activeSnapTimer) activeSnapTimer.invalidate;
+    } catch (e) {}
+    $.NSApp.terminate($());
+  }
+
+  function isParentAlive() {
+    if (!parentPid) return true;
+    try {
+      if (typeof $.kill === 'function') {
+        return $.kill(parentPid, 0) === 0;
+      }
+    } catch (e) {}
+    return true;
+  }
 
   function evalJs(code) {
-    if (!webview) return;
+    if (!webview || terminating) return;
     try {
-      webview.evaluateJavaScriptCompletionHandler(code, $());
+      webview.evaluateJavaScriptCompletionHandler(code, (_res, _err) => {});
     } catch (e) {}
   }
 
@@ -124,16 +171,23 @@ function run(argv) {
     ny = Math.max(vf.origin.y + 8, Math.min(vf.origin.y + vf.size.height - nextH - 8, ny));
 
     webview.pageZoom = effScale;
-    webview.layer.cornerRadius = Math.round(14 * effScale);
+    if (webview.layer && !webview.layer.isNil()) {
+      webview.layer.cornerRadius = Math.round(14 * effScale);
+    }
     panel.setFrameDisplay($.NSMakeRect(nx, ny, nextW, nextH), true);
     webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
   }
 
   function copyCardAsPngImage() {
-    if (!webview) return;
+    if (!webview || terminating) return;
     // Hide hover toolbar cleanly before taking Retina snapshot so controls never appear in the copied image!
     evalJs('window.__agPinCapturing && window.__agPinCapturing(true)');
-    const snapTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.05, false, () => {
+    try {
+      if (activeSnapTimer) activeSnapTimer.invalidate;
+    } catch (e) {}
+    activeSnapTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.05, false, () => {
+      activeSnapTimer = null;
+      if (!webview || terminating) return;
       const sc = $.WKSnapshotConfiguration.alloc.init;
       webview.takeSnapshotWithConfigurationCompletionHandler(sc, (nsImg, _err) => {
         evalJs('window.__agPinCapturing && window.__agPinCapturing(false)');
@@ -141,7 +195,10 @@ function run(argv) {
           try {
             const tiff = nsImg.TIFFRepresentation;
             const bmp = $.NSBitmapImageRep.imageRepWithData(tiff);
-            const png = bmp.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+            // NSBitmapImageFileTypePNG === 4 (JXA BridgeSupport may omit the constant symbol on newer macOS)
+            const pngType = typeof $.NSBitmapImageFileTypePNG === 'number' ? $.NSBitmapImageFileTypePNG : 4;
+            const props = $.NSDictionary.dictionary;
+            const png = bmp.representationUsingTypeProperties(pngType, props);
             const pb = $.NSPasteboard.generalPasteboard;
             pb.clearContents;
             if (png && !png.isNil()) {
@@ -155,7 +212,7 @@ function run(argv) {
         }
       });
     });
-    void snapTimer;
+    if (globalThis.__agPinKeepAlive) globalThis.__agPinKeepAlive.activeSnapTimer = activeSnapTimer;
   }
 
   ObjC.registerSubclass({
@@ -180,6 +237,25 @@ function run(argv) {
           copyCardAsPngImage();
         },
       },
+      'webViewWebContentProcessDidTerminate:': {
+        types: ['void', ['id']],
+        implementation: function () {
+          // NEVER leave a blank transparent NSPanel blocking mouse events if WebKit WebContent crashes!
+          terminateCleanly();
+        },
+      },
+      'webView:didFailNavigation:withError:': {
+        types: ['void', ['id', 'id', 'id']],
+        implementation: function () {
+          if (!rendered) terminateCleanly();
+        },
+      },
+      'webView:didFailProvisionalNavigation:withError:': {
+        types: ['void', ['id', 'id', 'id']],
+        implementation: function () {
+          if (!rendered) terminateCleanly();
+        },
+      },
       'userContentController:didReceiveScriptMessage:': {
         types: ['void', ['id', 'id']],
         implementation: function (_ucc, msg) {
@@ -192,7 +268,7 @@ function run(argv) {
           if (!cmdObj || !cmdObj.cmd) return;
 
           if (cmdObj.cmd === 'close') {
-            $.NSApp.terminate($());
+            terminateCleanly();
             return;
           }
           if (cmdObj.cmd === 'copyImage') {
@@ -226,8 +302,16 @@ function run(argv) {
             const ny = Math.max(vf.origin.y + 12, Math.round(topY - nextH));
             panel.setFrameDisplay($.NSMakeRect(curFrame.origin.x, ny, nextW, nextH), true);
             webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
-            if (!shown) {
-              shown = true;
+            if (!rendered) {
+              rendered = true;
+              try {
+                if (startupTimer) {
+                  startupTimer.invalidate;
+                  startupTimer = null;
+                }
+              } catch (e) {}
+              panel.alphaValue = 1.0;
+              panel.ignoresMouseEvents = false;
               panel.orderFrontRegardless;
             }
             return;
@@ -260,10 +344,13 @@ function run(argv) {
   cfg.userContentController = ucc;
 
   webview = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, baseW, baseH), cfg);
+  webview.navigationDelegate = controller;
   webview.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
   webview.wantsLayer = true;
-  webview.layer.cornerRadius = 14;
-  webview.layer.masksToBounds = true;
+  if (webview.layer && !webview.layer.isNil()) {
+    webview.layer.cornerRadius = 14;
+    webview.layer.masksToBounds = true;
+  }
 
   // Native NSTrackingArea ensures top-right buttons ONLY appear while cursor is genuinely over the card
   const trackOpts =
@@ -278,11 +365,45 @@ function run(argv) {
 
   webview.loadHTMLStringBaseURL(html, $());
   panel.contentView.addSubview(webview);
-  // Order front immediately so macOS WKWebView never defers rendering or fitSize on an offscreen panel!
-  shown = true;
+  // Order front with alpha=0.01 & ignoresMouseEvents=true so WebKit renders immediately with ZERO risk of invisible mouse blocking!
   panel.orderFrontRegardless;
 
-  // Retain ObjC delegates and views explicitly so JavaScriptCore GC never collects them during app.run
-  globalThis.__agPinKeepAlive = { panel, webview, controller, trackArea, ucc, cfg };
+  // Startup Render Watchdog: self-terminate if WKWebView doesn't report fitSize within 2.5s
+  startupTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2.5, false, () => {
+    if (!rendered) {
+      terminateCleanly();
+    }
+  });
+
+  // Periodic Liveness + DOM Health Heartbeat: exit cleanly if parent daemon exited or WebView DOM went blank
+  heartbeatTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(8.0, true, () => {
+    if (terminating) return;
+    if (!isParentAlive()) {
+      terminateCleanly();
+      return;
+    }
+    if (!rendered || !webview) return;
+    try {
+      webview.evaluateJavaScriptCompletionHandler(
+        '(function(){var s=document.getElementById("pin-shell");return Boolean(s&&s.offsetHeight>20&&s.offsetWidth>100);})()',
+        (res, err) => {
+          if (terminating) return;
+          const ok = !err || err.isNil() ? Boolean(res && !res.isNil() && ObjC.unwrap(res)) : false;
+          if (ok) {
+            missedHeartbeats = 0;
+          } else {
+            missedHeartbeats += 1;
+            if (missedHeartbeats >= 2) terminateCleanly();
+          }
+        }
+      );
+    } catch (e) {
+      missedHeartbeats += 1;
+      if (missedHeartbeats >= 2) terminateCleanly();
+    }
+  });
+
+  // Retain ObjC delegates, timers and views explicitly so JavaScriptCore GC never collects them during app.run
+  globalThis.__agPinKeepAlive = { panel, webview, controller, trackArea, ucc, cfg, startupTimer, heartbeatTimer, activeSnapTimer };
   app.run;
 }

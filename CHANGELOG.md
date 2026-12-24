@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.4.1 — 彻底根治桌面置顶透明幽灵窗拦截鼠标选字 & 修复 macOS 复制图片崩溃
+
+### 问题修复与底层加固
+- **根治「偶尔在页面某区域无法划选文字」问题（macOS 桌面置顶零幽灵窗守卫）**：
+  - 修复历史版本 `pin-macos.jxa` 在 WebKit 内容进程异常、加载空白或守护进程升级重启后，可能遗留透明 `NSPanel` 悬停在屏幕上方拦截鼠标事件的问题。
+  - `pin-macos.jxa` 启动阶段默认保持 `ignoresMouseEvents = true` 与 `alphaValue = 0.01`，直到 `WKWebView` 完成渲染并回传 `fitSize` 才切换为可见可交互；2.5 秒未完成渲染自动自毁退出。
+  - 新增 `WKNavigationDelegate`（`webViewWebContentProcessDidTerminate:` / 导航失败回调）与 8 秒周期性父进程 + DOM 存活心跳：一旦 WebContent 崩溃、页面变白或宿主守护进程退出，立即设为鼠标穿透并终止进程，杜绝任何透明幽灵窗残留。
+  - `src/desktop-pin.mjs` 持久化活跃置顶 PID（`.active-pins.json`），守护进程退出时自动调用 `closeAll()` 回收，启动时自动清理历史孤儿置顶进程（含升级前遗留的 `PPID=1` 进程）；Windows `pin-windows.ps1` 同步加入父进程心跳自退出。
+- **修复 macOS 置顶卡片悬停显隐与点击「复制 / 复制图片」触发 `SIGABRT` 崩溃**：
+  - 修复 JXA 下 `evaluateJavaScriptCompletionHandler(code, $())` 传入空 `$()` 导致悬停或快照时抛出 `NSInternalInconsistencyException` 崩溃的问题，统一传入有效 JS 回调。
+  - 修复 JXA 下 `NSBitmapImageRep.representationUsingTypeProperties` 因 `$.NSBitmapImageFileTypePNG` 未定义且传入 `$()` 空参数抛出异常的问题，改用稳定数值枚举 `4` + `$.NSDictionary.dictionary`，实现稳定的 2× Retina PNG 剪贴板复制。
+
 ## v2.4.0 — 抽屉新增三栏目「一键清空高亮 / 一键清空评论」（支持本会话 / 本项目 / 全部 + 原子撤销）
 - **三栏目统一极简「清空 ▾」下拉菜单**：在侧边抽屉次栏右侧新增常驻 `清空 ▾` 入口，覆盖 **本会话 / 本项目 / 全部** 三个栏目，并自动联动项目/会话下拉筛选条件与实时数量统计：
   - **一键清空高亮**：仅清除当前范围内的纯高亮（无评论标记），完整保留所有带评论的笔记。
