@@ -39,7 +39,7 @@
       brushes: { marker: '背景色', watercolor: '水彩笔', underline: '下划线', wavy: '波浪线' },
       sampleText: '示例文字',
       fabLabel: '标记',
-      fabTitle: `打开标记抽屉 (${K_ALTS}M)`,
+      fabTitle: `悬停展开标记抽屉，点击固定 (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
       quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~4 选色 · C 评论`,
       quickPinAria: '钉在桌面',
@@ -247,7 +247,7 @@
       brushes: { marker: 'Marker', watercolor: 'Watercolor', underline: 'Underline', wavy: 'Wavy' },
       sampleText: 'Sample',
       fabLabel: 'Notes',
-      fabTitle: `Toggle notes drawer (${K_ALTS}M)`,
+      fabTitle: `Hover to expand notes, click to pin (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
       quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-4 color · C comment`,
       quickPinAria: 'Pin to desktop',
@@ -1392,10 +1392,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.4.1', latestVersion: BOOT.version || '2.4.1', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.5.0', latestVersion: BOOT.version || '2.5.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.4.1' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.5.0' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1853,6 +1853,14 @@
     const collapsedGroups = new Set();
 
     let drawerOpen = false;
+    let drawerHoverMode = false;
+    let drawerHoverOpenedAt = 0;
+    let pointerInFab = false;
+    let pointerInDrawer = false;
+    let suppressHoverOpenUntil = 0;
+    let drawerHoverOpenTimer = null;
+    let drawerHoverCloseTimer = null;
+    let drawerSettleTimer = null;
     let hubOpen = false;
     let pendingSelection = null;
     let pendingJump = null;
@@ -1918,8 +1926,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.4.1',
-      latestVersion: BOOT.version || '2.4.1',
+      currentVersion: BOOT.version || '2.5.0',
+      latestVersion: BOOT.version || '2.5.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2966,12 +2974,42 @@
           type: 'button',
           class: 'ag-ann-fab',
           title: L.fabTitle,
+          'data-drawer-open': drawerOpen ? '1' : '0',
         });
         fabEl.addEventListener('mousedown', (ev) => ev.stopPropagation());
         fabEl.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        fabEl.addEventListener('mouseenter', () => {
+          pointerInFab = true;
+          clearDrawerHoverCloseTimer();
+          if (destroyed || hubOpen) return;
+          if (Date.now() < suppressHoverOpenUntil) return;
+          if (drawerOpen) return;
+          // If drawer is mid-close animation, re-open immediately without waiting for intent delay!
+          const delayMs = drawerEl && drawerEl.getAttribute('data-settled') === '0' ? 0 : 85;
+          clearDrawerHoverOpenTimer();
+          drawerHoverOpenTimer = setTimeout(() => {
+            drawerHoverOpenTimer = null;
+            if (destroyed || hubOpen || !pointerInFab || drawerOpen) return;
+            if (Date.now() < suppressHoverOpenUntil) return;
+            toggleDrawer(true, { hover: true });
+          }, delayMs);
+        });
+        fabEl.addEventListener('mouseleave', (ev) => {
+          pointerInFab = false;
+          clearDrawerHoverOpenTimer();
+          if (drawerOpen && drawerHoverMode && !pointerInDrawer && !isPointInsideDrawer(ev.clientX, ev.clientY)) {
+            scheduleDrawerHoverClose();
+          }
+        });
         fabEl.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          toggleDrawer();
+          clearDrawerHoverTimers();
+          if (drawerOpen && drawerHoverMode && Date.now() - drawerHoverOpenedAt < 400) {
+            // Muscle-memory click right after hover-open promotes smoothly to pinned open instead of bouncing closed
+            drawerHoverMode = false;
+            return;
+          }
+          toggleDrawer(!drawerOpen, { hover: false, suppressHoverMs: drawerOpen ? 550 : 0 });
         });
         const dot = el('span', { class: 'ag-ann-margin-dot', 'data-color': settings.defaultColor });
         const icon = svgIcon('bookmark', 13);
@@ -2983,6 +3021,7 @@
       }
       fabEl.title = L.fabTitle;
       fabEl.setAttribute('data-empty', annotations.length === 0 ? '1' : '0');
+      fabEl.setAttribute('data-drawer-open', drawerOpen ? '1' : '0');
       fabSlots.dot.setAttribute('data-color', settings.defaultColor);
       fabSlots.dot.style.display = settings.autoHighlight ? '' : 'none';
       fabSlots.icon.style.display = settings.autoHighlight ? 'none' : '';
@@ -5212,14 +5251,101 @@
       }
     }
 
+    function clearDrawerHoverOpenTimer() {
+      if (drawerHoverOpenTimer) {
+        clearTimeout(drawerHoverOpenTimer);
+        drawerHoverOpenTimer = null;
+      }
+    }
+
+    function clearDrawerHoverCloseTimer() {
+      if (drawerHoverCloseTimer) {
+        clearTimeout(drawerHoverCloseTimer);
+        drawerHoverCloseTimer = null;
+      }
+    }
+
+    function clearDrawerHoverTimers() {
+      clearDrawerHoverOpenTimer();
+      clearDrawerHoverCloseTimer();
+      if (drawerSettleTimer) {
+        clearTimeout(drawerSettleTimer);
+        drawerSettleTimer = null;
+      }
+    }
+
+    function isPointInsideEl(node, x, y, pad = 6) {
+      if (!node || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+      try {
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return false;
+        return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+      } catch {
+        return false;
+      }
+    }
+
+    function isPointInsideDrawer(x, y, pad = 6) {
+      return isPointInsideEl(drawerEl, x, y, pad);
+    }
+
+    function isDrawerFormControlFocused() {
+      if (!drawerEl) return false;
+      const ae = doc.activeElement;
+      if (!ae || !drawerEl.contains(ae)) return false;
+      const tag = String(ae.tagName || '').toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    }
+
+    function scheduleDrawerHoverClose(delayMs = 240) {
+      if (!drawerOpen || !drawerHoverMode) return;
+      clearDrawerHoverCloseTimer();
+      drawerHoverCloseTimer = setTimeout(() => {
+        drawerHoverCloseTimer = null;
+        if (destroyed || !drawerOpen || !drawerHoverMode) return;
+        if (pointerInDrawer || pointerInFab || isDrawerFormControlFocused()) return;
+        toggleDrawer(false);
+      }, delayMs);
+    }
+
     function ensureDrawerShell() {
       if (drawerEl && drawerSlots) return;
       const L = tr();
-      const drawer = el('aside', { class: 'ag-ann-drawer ag-ann-glass ag-ann-enter', role: 'complementary', 'aria-label': L.drawerAria });
-      drawer.addEventListener('animationend', () => drawer.classList.remove('ag-ann-enter'), { once: true });
+      const drawer = el('aside', {
+        class: 'ag-ann-drawer ag-ann-glass',
+        role: 'complementary',
+        'aria-label': L.drawerAria,
+        'data-open': '0',
+        'data-settled': '1',
+      });
       // Isolate pointer/mouse down from host window drag/focus listeners while preserving native input/select behavior
       drawer.addEventListener('mousedown', (ev) => ev.stopPropagation());
       drawer.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      drawer.addEventListener('mouseenter', () => {
+        pointerInDrawer = true;
+        pointerInFab = false;
+        clearDrawerHoverCloseTimer();
+      });
+      drawer.addEventListener('mouseleave', (ev) => {
+        pointerInDrawer = false;
+        if (!ev.relatedTarget || !fabEl?.contains?.(ev.relatedTarget)) {
+          pointerInFab = false;
+        }
+        if (!drawerOpen || !drawerHoverMode) return;
+        if (pointerInFab || isDrawerFormControlFocused()) return;
+        if (ev.relatedTarget && (drawer.contains(ev.relatedTarget) || fabEl?.contains?.(ev.relatedTarget))) return;
+        if (isPointInsideDrawer(ev.clientX, ev.clientY, 2)) return;
+        scheduleDrawerHoverClose(240);
+      });
+      drawer.addEventListener('focusout', () => {
+        if (!drawerOpen || !drawerHoverMode) return;
+        setTimeout(() => {
+          if (destroyed || !drawerOpen || !drawerHoverMode) return;
+          if (!pointerInDrawer && !pointerInFab && !isDrawerFormControlFocused()) {
+            scheduleDrawerHoverClose(220);
+          }
+        }, 40);
+      });
       drawer.addEventListener('click', (ev) => {
         if (clearMenuOpen && !ev.target?.closest?.('.ag-ann-clear-wrap')) {
           clearMenuOpen = false;
@@ -5265,7 +5391,7 @@
       closeBtn.appendChild(svgIcon('close', 15));
       closeBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        toggleDrawer(false);
+        toggleDrawer(false, { suppressHoverMs: 550 });
       });
       headActs.appendChild(closeBtn);
       head.append(titleWrap, headActs);
@@ -5583,7 +5709,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.4.1'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.5.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5623,7 +5749,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.4.1';
+              const ver = res.currentVersion || BOOT.version || '2.5.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5761,7 +5887,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.4.1';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.5.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -5956,17 +6082,62 @@
       s.expBtn.disabled = list.length === 0;
     }
 
-    function toggleDrawer(force) {
-      drawerOpen = force !== undefined ? Boolean(force) : !drawerOpen;
-      if (drawerOpen) {
+    function toggleDrawer(force, opts = {}) {
+      const nextOpen = force !== undefined ? Boolean(force) : !drawerOpen;
+      clearDrawerHoverOpenTimer();
+      clearDrawerHoverCloseTimer();
+      if (drawerSettleTimer) {
+        clearTimeout(drawerSettleTimer);
+        drawerSettleTimer = null;
+      }
+
+      if (nextOpen) {
+        const wasOpen = drawerOpen;
+        drawerOpen = true;
+        drawerHoverMode = Boolean(opts.hover);
+        // FAB transitions to pointer-events: none while Drawer is open; clear pointerInFab so it never gets stuck true
+        pointerInFab = false;
+        if (drawerHoverMode) {
+          drawerHoverOpenedAt = Date.now();
+          // Cursor triggered hover on FAB which sits inside the drawer's top-right region
+          pointerInDrawer = true;
+        }
+        ensureDrawerShell();
         updateDrawer();
+        if (!wasOpen && drawerEl) {
+          drawerEl.setAttribute('data-settled', '0');
+          // Commit closed transform frame synchronously so CSS spring transition plays smoothly on open
+          if (drawerEl.getAttribute('data-open') !== '1') {
+            void drawerEl.offsetWidth;
+          }
+          drawerEl.setAttribute('data-open', '1');
+        }
+        if (fabEl) fabEl.setAttribute('data-drawer-open', '1');
         if (activeScope !== 'conv') refreshDrawerScopedAsync();
-      } else if (drawerEl) {
+      } else {
+        drawerOpen = false;
+        drawerHoverMode = false;
+        pointerInDrawer = false;
         clearMenuOpen = false;
-        drawerEl.remove();
-        drawerEl = null;
-        drawerSlots = null;
-        drawerSettingsOpen = false;
+        if (opts.suppressHoverMs > 0) {
+          suppressHoverOpenUntil = Date.now() + Number(opts.suppressHoverMs);
+        }
+        if (fabEl) fabEl.setAttribute('data-drawer-open', '0');
+        if (drawerEl) {
+          if (drawerSlots?.clearMenu) drawerSlots.clearMenu.style.display = 'none';
+          if (drawerSlots?.clearMenuBtn) drawerSlots.clearMenuBtn.setAttribute('aria-expanded', 'false');
+          drawerEl.setAttribute('data-settled', '0');
+          drawerEl.setAttribute('data-open', '0');
+          drawerSettleTimer = setTimeout(() => {
+            drawerSettleTimer = null;
+            if (!drawerOpen && drawerEl) {
+              drawerEl.setAttribute('data-settled', '1');
+              drawerSettingsOpen = false;
+            }
+          }, 250);
+        } else {
+          drawerSettingsOpen = false;
+        }
       }
     }
 
@@ -6252,6 +6423,7 @@
     }
 
     async function openWideHub(initialScope = null) {
+      if (drawerOpen) toggleDrawer(false, { suppressHoverMs: 300 });
       closeToolbar();
       closePopover();
       clearHoverFocus();
@@ -6767,6 +6939,19 @@
       });
 
       listen(doc, 'mousemove', (ev) => {
+        // Safety net for hover-opened Drawer: collapse smoothly if fast mouse flick moved cursor outside drawer/FAB without firing mouseleave
+        if (drawerOpen && drawerHoverMode && !isDrawerFormControlFocused()) {
+          const inD = isPointInsideDrawer(ev.clientX, ev.clientY, 6);
+          const inF = isPointInsideEl(fabEl, ev.clientX, ev.clientY, 4);
+          if (inD || inF) {
+            pointerInDrawer = inD;
+            clearDrawerHoverCloseTimer();
+          } else {
+            pointerInDrawer = false;
+            pointerInFab = false;
+            if (!drawerHoverCloseTimer) scheduleDrawerHoverClose(240);
+          }
+        }
         // CRITICAL: Never clear quickDelEl while cursor is on/clicking × (even when ev.buttons === 1 during mouse press!)
         if (pointerOnQuickDel || ev.target?.closest?.('.ag-ann-quick-del') || Date.now() < quickDelGuardUntil) return;
         if (hubOpen || popoverEl || toolbarEl || ev.buttons !== 0 || allResolvedEntries.length === 0) {
@@ -6825,6 +7010,15 @@
         }
       }, { passive: true });
 
+      listen(doc.documentElement, 'mouseleave', () => {
+        pointerInFab = false;
+        pointerInDrawer = false;
+        clearDrawerHoverOpenTimer();
+        if (drawerOpen && drawerHoverMode && !isDrawerFormControlFocused()) {
+          scheduleDrawerHoverClose(240);
+        }
+      });
+
       listen(doc, 'keydown', (ev) => {
         if (ev.key === 'Escape') {
           if (clearMenuOpen) {
@@ -6844,7 +7038,7 @@
             closeToolbar();
             return;
           }
-          if (drawerOpen) toggleDrawer(false);
+          if (drawerOpen) toggleDrawer(false, { suppressHoverMs: 550 });
           return;
         }
 
@@ -6992,6 +7186,7 @@
       while (inPagePins.length) {
         try { inPagePins.pop()?.remove?.(); } catch {}
       }
+      clearDrawerHoverTimers();
       if (drawerEl) drawerEl.remove();
       if (toastEl) toastEl.remove();
       if (paintLayerEl) paintLayerEl.remove();
@@ -7041,7 +7236,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.4.1',
+      version: BOOT.version || '2.5.0',
       destroy,
       syncConversation,
       reanchorAll,
@@ -7062,6 +7257,7 @@
         allResolvedCount: allResolvedEntries.length,
         reanchorRuns,
         drawerOpen,
+        drawerHoverMode,
         drawerSettingsOpen,
         archiveFoldOpen,
         hubOpen,
