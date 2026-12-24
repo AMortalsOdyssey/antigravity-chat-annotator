@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInjector } from '../../src/injector.mjs';
 import { createHostConversationClient } from '../../src/host-conversations.mjs';
+import { createDesktopPinManager } from '../../src/desktop-pin.mjs';
 import { resolveDataDir } from '../../src/store.mjs';
 import { createUpdateService, CHECK_TTL_MS } from '../../src/updater.mjs';
 
@@ -104,7 +105,8 @@ if (!acquirePidLock()) {
 function boot() {
   const updater = createUpdateService({ dataDir: DATA_DIR, log });
   const hostConversations = createHostConversationClient({ log });
-  const injector = createInjector({ dataDir: DATA_DIR, updater, hostConversations, log });
+  const desktopPin = createDesktopPinManager({ log });
+  const injector = createInjector({ dataDir: DATA_DIR, updater, hostConversations, desktopPin, log });
   injector.start(3500);
   log(`[chat-annotator] daemon started (pid=${process.pid}, store=${injector.store.rootDir}, hostSync=${hostConversations.isConfigured()})`);
 

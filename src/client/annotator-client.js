@@ -42,6 +42,17 @@
       fabTitle: `打开标记抽屉 (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
       quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~4 选色 · C 评论`,
+      quickPinAria: '钉在桌面',
+      quickPinTitle: '钉在桌面（P · 高亮聚焦 + 周边模糊）',
+      pinToDesktop: '钉在桌面（聚焦置顶）',
+      pinModeFocus: '聚焦',
+      pinModeClear: '原图',
+      pinModeText: '文本',
+      pinCopy: '复制',
+      pinCopied: '已复制',
+      toastPinned: '已钉在桌面（悬停可切换原图/复制，滚轮调透明度）',
+      toastPinnedInPage: '已置顶悬浮卡片（可拖拽，悬停可切换原图/复制）',
+      toastPinFail: (e) => `置顶失败：${e}`,
       quickDelAria: '删除标记',
       quickDelTitle: '删除标记（D / Backspace）',
       hoverHead: (c, n) => `${c} · ${n} 条评论`,
@@ -220,6 +231,17 @@
       fabTitle: `Toggle notes drawer (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
       quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-4 color · C comment`,
+      quickPinAria: 'Pin to desktop',
+      quickPinTitle: 'Pin to desktop (P · focus highlight + blurred context)',
+      pinToDesktop: 'Pin to desktop',
+      pinModeFocus: 'Focus',
+      pinModeClear: 'Clear',
+      pinModeText: 'Text',
+      pinCopy: 'Copy',
+      pinCopied: 'Copied',
+      toastPinned: 'Pinned to desktop (hover for controls, scroll for opacity)',
+      toastPinnedInPage: 'Pinned floating note (drag to move, hover for controls)',
+      toastPinFail: (e) => `Pin failed: ${e}`,
       quickDelAria: 'Delete highlight',
       quickDelTitle: 'Delete highlight (D / Backspace)',
       hoverHead: (c, n) => `${c} · ${n} ${n === 1 ? 'note' : 'notes'}`,
@@ -507,6 +529,7 @@
     highlighter: 'M15.2 4.8l4 4L9.4 18.6 4.5 20l1.4-4.9L15.2 4.8z M12.8 7.2l4 4',
     archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
     unarchive: 'M21 8v13H3V8M1 3h22v5H1zM12 17v-6m-3 3l3-3 3 3',
+    pin: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5V3h-9v2H8a1 1 0 0 1 1 1z',
   };
 
   function el(tag, attrs, text) {
@@ -1327,10 +1350,29 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.1.0', latestVersion: BOOT.version || '2.1.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.2.0', latestVersion: BOOT.version || '2.2.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.1.0' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.2.0' };
+        }
+        if (action === 'pinToDesktop') {
+          return {
+            ok: true,
+            mode: 'inpage-fallback',
+            pinId: uid('pin'),
+            width: params.clip?.width || 380,
+            height: params.clip?.height || 130,
+            payload: {
+              width: params.clip?.width || 380,
+              height: params.clip?.height || 130,
+              text: params.text || '',
+              comment: params.comment || '',
+              color: params.color || 'amber',
+              theme: params.theme || 'light',
+              focusRects: params.focusRects || [],
+              pngBase64: '',
+            },
+          };
         }
         if (action === 'syncHostStatuses') {
           return { ok: true, skipped: true, updatedCount: 0 };
@@ -1726,13 +1768,14 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.1.0',
-      latestVersion: BOOT.version || '2.1.0',
+      currentVersion: BOOT.version || '2.2.0',
+      latestVersion: BOOT.version || '2.2.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
     };
     let updateBusy = false;
+    const inPagePins = []; // Fallback floating cards (capped at 8)
 
     const cleanups = [];
 
@@ -2742,11 +2785,233 @@
         return;
       }
       pendingSelection.rect = rect;
-      const bw = toolbarEl.offsetWidth || 26;
+      const bw = toolbarEl.offsetWidth || 58;
       const bh = toolbarEl.offsetHeight || 26;
       const pos = clampPosition(rect.right - 2, rect.top - 16, bw, bh);
       toolbarEl.style.left = `${pos.left}px`;
       toolbarEl.style.top = `${pos.top}px`;
+    }
+
+    function computePinGeometry(range, convEl) {
+      let rawRects = [];
+      try {
+        rawRects = Array.from(range.getClientRects?.() || []).filter((r) => r && r.width >= 1 && r.height >= 4);
+      } catch {}
+      if (rawRects.length === 0) {
+        try {
+          const br = range.getBoundingClientRect?.();
+          if (br && br.width > 0 && br.height > 0) rawRects = [br];
+        } catch {}
+      }
+      if (rawRects.length === 0) return null;
+
+      // Merge per-line rects smoothly so bold / code / math stays a crisp single spotlight strip
+      const items = rawRects.map((r) => ({
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+        cy: (r.top + r.bottom) / 2,
+      }));
+      const heights = items.map((v) => v.height).sort((a, b) => a - b);
+      const medianH = Math.min(30, Math.max(14, heights[Math.floor(heights.length / 2)] || 20));
+      const merged = [];
+      for (const r of items) {
+        const prev = merged[merged.length - 1];
+        const sameLine =
+          prev &&
+          Math.abs(prev.cy - r.cy) <= Math.max(medianH * 0.72, 13) &&
+          r.left <= prev.right + 18 &&
+          r.right >= prev.left - 8;
+        if (sameLine) {
+          prev.left = Math.min(prev.left, r.left);
+          prev.right = Math.max(prev.right, r.right);
+          prev.top = Math.min(prev.top, r.top);
+          prev.bottom = Math.max(prev.bottom, r.bottom);
+          prev.width = prev.right - prev.left;
+          prev.height = prev.bottom - prev.top;
+          prev.cy = (prev.top + prev.bottom) / 2;
+        } else {
+          merged.push({ ...r });
+        }
+      }
+
+      const minL = Math.min(...merged.map((r) => r.left));
+      const maxR = Math.max(...merged.map((r) => r.right));
+      const minT = Math.min(...merged.map((r) => r.top));
+      const maxB = Math.max(...merged.map((r) => r.bottom));
+
+      const vw = win.innerWidth || 1280;
+      const vh = win.innerHeight || 800;
+      const paneRect = convEl?.getBoundingClientRect?.() || { left: 0, top: 44, right: vw, bottom: vh - 60 };
+      const boundL = Math.max(0, Math.round(paneRect.left));
+      const boundR = Math.min(vw, Math.round(paneRect.right));
+      const boundT = Math.max(44, Math.round(paneRect.top));
+      const boundB = Math.min(vh - 20, Math.round(paneRect.bottom));
+
+      const padX = 46;
+      const padY = 30;
+      let x = Math.max(boundL, Math.round(minL - padX));
+      let y = Math.max(boundT, Math.round(minT - padY));
+      let right = Math.min(boundR, Math.round(maxR + padX));
+      let bottom = Math.min(boundB, Math.round(maxB + padY));
+
+      // Keep comfortable floating card dimensions (min 280x88, max 620x420)
+      let width = right - x;
+      if (width < 280) {
+        const extra = Math.ceil((280 - width) / 2);
+        x = Math.max(boundL, x - extra);
+        right = Math.min(boundR, x + 280);
+        width = Math.max(160, right - x);
+      } else if (width > 620) {
+        width = 620;
+      }
+      let height = bottom - y;
+      if (height < 88) {
+        const extra = Math.ceil((88 - height) / 2);
+        y = Math.max(boundT, y - extra);
+        bottom = Math.min(boundB, y + 88);
+        height = Math.max(68, bottom - y);
+      } else if (height > 420) {
+        height = 420;
+      }
+
+      const focusRects = merged
+        .map((r) => ({
+          x: Math.max(0, Math.round((r.left - x) * 10) / 10),
+          y: Math.max(0, Math.round((r.top - y) * 10) / 10),
+          width: Math.min(width, Math.round(r.width * 10) / 10),
+          height: Math.min(height, Math.round(r.height * 10) / 10),
+        }))
+        .filter((r) => r.width >= 2 && r.height >= 4 && r.y < height);
+
+      return {
+        clip: { x, y, width, height },
+        focusRects,
+        screenX: Math.round((win.screenX || 0) + x),
+        screenY: Math.round((win.screenY || 0) + y),
+      };
+    }
+
+    function mountInPageFallbackPin(payload, clip) {
+      if (!portalEl) return;
+      const L = tr();
+      while (inPagePins.length >= 8) {
+        const old = inPagePins.shift();
+        try { old?.remove?.(); } catch {}
+      }
+      const w = Math.min(540, Math.max(260, Number(payload.width) || 340));
+      const card = el('div', {
+        class: 'ag-ann-inpage-pin ag-ann-glass ag-ann-enter',
+        'data-color': payload.color || 'amber',
+        role: 'dialog',
+        'aria-label': L.quickPinAria,
+      });
+      card.style.width = `${w}px`;
+      const head = el('div', { class: 'ag-ann-inpage-pin-head' });
+      const title = el('span', { class: 'ag-ann-inpage-pin-title' });
+      title.append(svgIcon('pin', 12), el('span', null, L.quickPinAria));
+      const ops = el('div', { class: 'ag-ann-inpage-pin-ops' });
+      const cp = el('button', { type: 'button', class: 'ag-ann-inpage-pin-btn' }, L.pinCopy);
+      cp.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        copyToClipboard(payload.text || '').then(() => {
+          cp.textContent = L.pinCopied;
+          setTimeout(() => { cp.textContent = L.pinCopy; }, 1200);
+        });
+      });
+      const cls = el('button', { type: 'button', class: 'ag-ann-inpage-pin-btn', title: L.closeEsc }, '×');
+      cls.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        card.remove();
+        const idx = inPagePins.indexOf(card);
+        if (idx >= 0) inPagePins.splice(idx, 1);
+      });
+      ops.append(cp, cls);
+      head.append(title, ops);
+
+      const body = el('div', { class: 'ag-ann-inpage-pin-body' }, payload.text || '');
+      card.append(head, body);
+      if (payload.comment) {
+        card.appendChild(el('div', { class: 'ag-ann-inpage-pin-cmt' }, payload.comment));
+      }
+
+      // Smooth pointer drag inside window
+      let dragState = null;
+      head.addEventListener('pointerdown', (ev) => {
+        if (ev.target.closest('button')) return;
+        ev.stopPropagation();
+        const r = card.getBoundingClientRect();
+        dragState = { sx: ev.clientX, sy: ev.clientY, ox: r.left, oy: r.top };
+        try { head.setPointerCapture(ev.pointerId); } catch {}
+      });
+      head.addEventListener('pointermove', (ev) => {
+        if (!dragState) return;
+        const pos = clampPosition(dragState.ox + (ev.clientX - dragState.sx), dragState.oy + (ev.clientY - dragState.sy), card.offsetWidth || w, card.offsetHeight || 120);
+        card.style.left = `${pos.left}px`;
+        card.style.top = `${pos.top}px`;
+      });
+      const endDrag = () => { dragState = null; };
+      head.addEventListener('pointerup', endDrag);
+      head.addEventListener('pointercancel', endDrag);
+
+      const pos = clampPosition((clip?.x ?? 40) + 18, (clip?.y ?? 70) + 18, w, 140);
+      card.style.left = `${pos.left}px`;
+      card.style.top = `${pos.top}px`;
+      portalEl.appendChild(card);
+      inPagePins.push(card);
+    }
+
+    async function pinRangeToDesktop({ range, convEl, exact, color, comment = '', conversationTitle = '' }) {
+      const L = tr();
+      const geom = range ? computePinGeometry(range, convEl) : null;
+      // Hide floating plugin chrome & blue browser selection for 1 paint frame so screenshot is editorial-clean!
+      closeToolbar();
+      closePopover();
+      clearHoverFocus();
+      try {
+        win.getSelection?.()?.removeAllRanges?.();
+      } catch {}
+      await new Promise((r) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          r();
+        };
+        setTimeout(finish, 40);
+        if (typeof win.requestAnimationFrame === 'function') {
+          win.requestAnimationFrame(() => win.requestAnimationFrame(finish));
+        }
+      });
+
+      try {
+        const res = await rpc.call('pinToDesktop', {
+          clip: geom?.clip || null,
+          focusRects: geom?.focusRects || [],
+          screenX: geom?.screenX ?? null,
+          screenY: geom?.screenY ?? null,
+          dpr: Number(win.devicePixelRatio || 2),
+          text: String(exact || ''),
+          comment: String(comment || ''),
+          color: COLOR_LABEL[color] ? color : settings.defaultColor,
+          theme: isDarkMode ? 'dark' : 'light',
+          lang: langCode(),
+          conversationTitle: conversationTitle || getConversationTitle(),
+        });
+        if (res?.mode === 'inpage-fallback') {
+          mountInPageFallbackPin(res.payload || { text: exact, comment, color, width: geom?.clip?.width || 360 }, geom?.clip);
+          showToast(L.toastPinnedInPage);
+        } else if (res?.ok) {
+          showToast(L.toastPinned);
+        } else {
+          showToast(L.toastPinFail(res?.error || 'unknown'));
+        }
+      } catch (err) {
+        showToast(L.toastPinFail(err?.message || err));
+      }
     }
 
     function openToolbarForSelection(captured) {
@@ -2765,6 +3030,8 @@
       const color = COLOR_LABEL[settings.defaultColor] ? settings.defaultColor : 'amber';
       const colName = colorLabel(color);
       const styleLabel = brushLabel(settings.defaultStyle);
+      const wrap = el('div', { class: 'ag-ann-quick-actions' });
+
       const btn = el('button', {
         type: 'button',
         class: 'ag-ann-quick-mark',
@@ -2802,8 +3069,35 @@
         await createFromPending(settings.defaultColor, '', { style: settings.defaultStyle, quickMark: true });
       });
 
-      portalEl.appendChild(btn);
-      toolbarEl = btn;
+      const pinBtn = el('button', {
+        type: 'button',
+        class: 'ag-ann-quick-pin',
+        'aria-label': L.quickPinAria,
+        title: L.quickPinTitle,
+      });
+      pinBtn.appendChild(svgIcon('pin', 13));
+      pinBtn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      });
+      pinBtn.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+      });
+      pinBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const saved = pendingSelection;
+        if (!saved) return;
+        await pinRangeToDesktop({
+          range: saved.range,
+          convEl: saved.convEl,
+          exact: saved.anchor?.exact || '',
+          color: settings.defaultColor,
+        });
+      });
+
+      wrap.append(btn, pinBtn);
+      portalEl.appendChild(wrap);
+      toolbarEl = wrap;
       positionToolbar();
     }
 
@@ -3475,6 +3769,23 @@
         closePopover();
       });
       acts.appendChild(sendBtn);
+
+      const pinPopBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.pinToDesktop });
+      pinPopBtn.appendChild(svgIcon('pin', 13));
+      pinPopBtn.addEventListener('click', async () => {
+        const entry =
+          findPaneForConvId(targetCid)?.resolvedEntries?.find((e) => e.annotation.id === liveAnn.id) ||
+          allResolvedEntries.find((e) => e.annotation.id === liveAnn.id);
+        const cmtText = (liveAnn.comments || []).map((c) => c.body).filter(Boolean).join('\n');
+        await pinRangeToDesktop({
+          range: entry?.range || null,
+          convEl: entry?.convEl || targetConvEl,
+          exact: liveAnn.anchor?.exact || '',
+          color: liveAnn.color,
+          comment: cmtText,
+        });
+      });
+      acts.appendChild(pinPopBtn);
 
       const cpBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.copyText });
       cpBtn.appendChild(svgIcon('copy', 13));
@@ -4575,7 +4886,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.1.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.2.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -4615,7 +4926,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.1.0';
+              const ver = res.currentVersion || BOOT.version || '2.2.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -4740,7 +5051,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.1.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.2.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -5760,6 +6071,17 @@
             openNewCommentPopover(saved);
             return;
           }
+          if (k === 'p') {
+            ev.preventDefault();
+            const saved = pendingSelection;
+            pinRangeToDesktop({
+              range: saved.range,
+              convEl: saved.convEl,
+              exact: saved.anchor?.exact || '',
+              color: settings.defaultColor,
+            });
+            return;
+          }
         }
 
         // Instant keyboard delete (D / Backspace / Delete) while hovering a highlight in ANY pane or right after auto-highlighting!
@@ -5874,6 +6196,9 @@
       clearHoverFocus();
       closeToolbar();
       closePopover();
+      while (inPagePins.length) {
+        try { inPagePins.pop()?.remove?.(); } catch {}
+      }
       if (drawerEl) drawerEl.remove();
       if (toastEl) toastEl.remove();
       if (paintLayerEl) paintLayerEl.remove();
@@ -5922,7 +6247,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.1.0',
+      version: BOOT.version || '2.2.0',
       destroy,
       syncConversation,
       reanchorAll,

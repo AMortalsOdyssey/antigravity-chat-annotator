@@ -1,0 +1,129 @@
+// Native macOS Always-On-Top Frameless Floating Pin Panel (NSPanel + WKWebView).
+// Launched via built-in `osascript -l JavaScript pin-macos.jxa <payload.json>` (zero external deps, zero Dock icon).
+ObjC.import('Cocoa');
+ObjC.import('WebKit');
+ObjC.import('Foundation');
+
+function run(argv) {
+  if (!argv || argv.length < 1) return;
+  const payloadPath = String(argv[0]);
+  const fm = $.NSFileManager.defaultManager;
+  const nsContent = $.NSString.stringWithContentsOfFileEncodingError(payloadPath, $.NSUTF8StringEncoding, $());
+  // Immediately delete temporary payload file so nothing lingers in /tmp
+  try {
+    fm.removeItemAtPathError(payloadPath, $());
+  } catch (e) {}
+  if (!nsContent || nsContent.isNil()) return;
+
+  let payload;
+  try {
+    payload = JSON.parse(ObjC.unwrap(nsContent));
+  } catch (e) {
+    return;
+  }
+
+  const width = Math.max(220, Math.min(720, Number(payload.width) || 420));
+  const height = Math.max(72, Math.min(560, Number(payload.height) || 160));
+  const html = String(payload.html || '');
+
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+
+  const screen = $.NSScreen.mainScreen || $.NSScreen.screens.objectAtIndex(0);
+  const sFrame = screen.visibleFrame;
+  let originX = Math.round(sFrame.origin.x + sFrame.size.width - width - 36);
+  let originY = Math.round(sFrame.origin.y + sFrame.size.height - height - 48);
+
+  if (typeof payload.screenX === 'number' && typeof payload.screenY === 'number') {
+    const fullH = screen.frame.size.height;
+    const candX = Math.round(payload.screenX);
+    const candY = Math.round(fullH - payload.screenY - height);
+    originX = Math.max(sFrame.origin.x + 12, Math.min(sFrame.origin.x + sFrame.size.width - width - 12, candX));
+    originY = Math.max(sFrame.origin.y + 12, Math.min(sFrame.origin.y + sFrame.size.height - height - 12, candY));
+  }
+
+  const style = $.NSWindowStyleMaskBorderless | $.NSWindowStyleMaskNonactivatingPanel;
+  const panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
+    $.NSMakeRect(originX, originY, width, height),
+    style,
+    $.NSBackingStoreBuffered,
+    false
+  );
+  panel.level = $.NSFloatingWindowLevel;
+  panel.opaque = false;
+  panel.backgroundColor = $.NSColor.clearColor;
+  panel.hasShadow = true;
+  panel.hidesOnDeactivate = false;
+  panel.collectionBehavior =
+    $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary;
+
+  let dragStartMouse = null;
+  let dragStartOrigin = null;
+
+  ObjC.registerSubclass({
+    name: 'AgPinMessageBridge',
+    superclass: 'NSObject',
+    methods: {
+      'userContentController:didReceiveScriptMessage:': {
+        types: ['void', ['id', 'id']],
+        implementation: function (_ucc, msg) {
+          let cmdObj = null;
+          try {
+            cmdObj = JSON.parse(ObjC.unwrap(msg.body));
+          } catch (e) {
+            return;
+          }
+          if (!cmdObj || !cmdObj.cmd) return;
+          if (cmdObj.cmd === 'close') {
+            $.NSApp.terminate($());
+            return;
+          }
+          if (cmdObj.cmd === 'copy') {
+            const pb = $.NSPasteboard.generalPasteboard;
+            pb.clearContents;
+            pb.setStringForType(String(cmdObj.text || ''), $.NSPasteboardTypeString);
+            return;
+          }
+          if (cmdObj.cmd === 'opacity') {
+            const val = Math.max(0.45, Math.min(1.0, Number(cmdObj.value) || 1.0));
+            panel.alphaValue = val;
+            return;
+          }
+          if (cmdObj.cmd === 'dragStart') {
+            dragStartMouse = $.NSEvent.mouseLocation;
+            dragStartOrigin = panel.frame.origin;
+            return;
+          }
+          if (cmdObj.cmd === 'dragMove' && dragStartMouse && dragStartOrigin) {
+            const cur = $.NSEvent.mouseLocation;
+            const nx = dragStartOrigin.x + (cur.x - dragStartMouse.x);
+            const ny = dragStartOrigin.y + (cur.y - dragStartMouse.y);
+            panel.setFrameOrigin($.NSMakePoint(nx, ny));
+            return;
+          }
+          if (cmdObj.cmd === 'dragEnd') {
+            dragStartMouse = null;
+            dragStartOrigin = null;
+          }
+        },
+      },
+    },
+  });
+
+  const cfg = $.WKWebViewConfiguration.alloc.init;
+  const ucc = $.WKUserContentController.alloc.init;
+  const bridge = $.AgPinMessageBridge.alloc.init;
+  ucc.addScriptMessageHandlerName(bridge, 'agPin');
+  cfg.userContentController = ucc;
+
+  const webview = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, width, height), cfg);
+  webview.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
+  webview.wantsLayer = true;
+  webview.layer.cornerRadius = 14;
+  webview.layer.masksToBounds = true;
+  webview.loadHTMLStringBaseURL(html, $());
+
+  panel.contentView.addSubview(webview);
+  panel.orderFrontRegardless;
+  app.run;
+}

@@ -1299,10 +1299,20 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 .ag-ann-hover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 11px; color: var(--ann-text-muted); }
 .ag-ann-hover-body { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 
-/* 9b. Enlarged Top-Right Floating Action Badges: Quick-Mark (on selection) & Quick-Delete × (on hover / post-highlight) */
-.ag-ann-quick-mark,
-.ag-ann-quick-del {
+/* 9b. Enlarged Top-Right Floating Action Badges: Quick-Mark + Quick-Pin (on selection) & Quick-Delete × (on hover / post-highlight) */
+.ag-ann-quick-actions {
   position: fixed;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 9989;
+  animation: ag-ann-pop 100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ag-ann-quick-mark,
+.ag-ann-quick-pin,
+.ag-ann-quick-del {
+  position: relative;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
@@ -1316,19 +1326,29 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   color: #334155;
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16), 0 1px 2px rgba(15, 23, 42, 0.08);
   cursor: pointer;
-  z-index: 9989;
   transition: background 110ms ease, color 110ms ease, border-color 110ms ease, box-shadow 110ms ease, transform 110ms ease;
+}
+.ag-ann-quick-del {
+  position: fixed;
+  z-index: 9989;
   animation: ag-ann-pop 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #ag-chat-annotator-portal[data-theme="dark"] .ag-ann-quick-mark,
+#ag-chat-annotator-portal[data-theme="dark"] .ag-ann-quick-pin,
 #ag-chat-annotator-portal[data-theme="dark"] .ag-ann-quick-del {
   background: rgba(30, 33, 42, 0.96);
   border-color: rgba(255, 255, 255, 0.20);
   color: #e2e8f0;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.50);
 }
-/* Generous 42×42px invisible hit box around the crisp 26×26px visual pill */
+/* Generous invisible hit box around each crisp 26×26px visual pill */
 .ag-ann-quick-mark::before,
+.ag-ann-quick-pin::before {
+  content: '';
+  position: absolute;
+  inset: -5px -3px;
+  border-radius: 999px;
+}
 .ag-ann-quick-del::before {
   content: '';
   position: absolute;
@@ -1342,7 +1362,8 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 .ag-ann-quick-mark[data-color="cobalt"] { border-color: rgba(43, 110, 224, 0.52); color: var(--ann-cobalt); }
 .ag-ann-quick-mark[data-color="coral"] { border-color: rgba(212, 63, 90, 0.52); color: var(--ann-coral); }
 
-.ag-ann-quick-mark:hover {
+.ag-ann-quick-mark:hover,
+.ag-ann-quick-pin:hover {
   color: #ffffff !important;
   transform: scale(1.08);
 }
@@ -1350,9 +1371,54 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 .ag-ann-quick-mark[data-color="sage"]:hover { background: var(--ann-sage); border-color: var(--ann-sage); }
 .ag-ann-quick-mark[data-color="cobalt"]:hover { background: var(--ann-cobalt); border-color: var(--ann-cobalt); }
 .ag-ann-quick-mark[data-color="coral"]:hover { background: var(--ann-coral); border-color: var(--ann-coral); }
-.ag-ann-quick-mark:active {
+.ag-ann-quick-pin:hover { background: var(--ann-accent); border-color: var(--ann-accent); color: var(--ann-accent-fg) !important; }
+.ag-ann-quick-mark:active,
+.ag-ann-quick-pin:active {
   transform: scale(0.95);
 }
+
+/* Fallback In-Page Floating Pin Card (Linux / headless preview) */
+.ag-ann-inpage-pin {
+  position: fixed;
+  pointer-events: auto;
+  border-radius: 13px;
+  border-top: 2.5px solid var(--ann-amber);
+  box-shadow: inset 0 1px 0 var(--ann-rim), var(--ann-shadow-lg);
+  z-index: 9992;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.ag-ann-inpage-pin[data-color="sage"] { border-top-color: var(--ann-sage); }
+.ag-ann-inpage-pin[data-color="cobalt"] { border-top-color: var(--ann-cobalt); }
+.ag-ann-inpage-pin[data-color="coral"] { border-top-color: var(--ann-coral); }
+.ag-ann-inpage-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ann-border);
+  cursor: grab;
+  user-select: none;
+}
+.ag-ann-inpage-pin-head:active { cursor: grabbing; }
+.ag-ann-inpage-pin-title { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--ann-text-muted); }
+.ag-ann-inpage-pin-ops { display: inline-flex; align-items: center; gap: 4px; }
+.ag-ann-inpage-pin-btn {
+  border: none;
+  background: transparent;
+  color: var(--ann-text-muted);
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-family: var(--ann-font);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ag-ann-inpage-pin-btn:hover { background: var(--ann-surface-hover); color: var(--ann-text); }
+.ag-ann-inpage-pin-body { padding: 11px 13px; font-size: 13px; line-height: 1.55; color: var(--ann-text); max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.ag-ann-inpage-pin-cmt { padding: 7px 13px; border-top: 1px dashed var(--ann-border); font-size: 12px; color: var(--ann-text-muted); background: var(--ann-surface-subtle); }
 
 .ag-ann-quick-del:hover {
   background: var(--ann-coral);
