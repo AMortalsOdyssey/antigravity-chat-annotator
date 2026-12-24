@@ -1,0 +1,9 @@
+.DS_Store
+.daemon.pid
+*.log
+*.tmp
+*.bak
+node_modules/
+coverage/
+dist/
+*.tgz

@@ -1,0 +1,58 @@
+{
+  "name": "antigravity-chat-annotator",
+  "version": "1.8.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "AMortalsOdyssey",
+  "description": "Zero-DOM-mutation text highlighter, inline comment workbench, and cross-project overview hub for Antigravity chat",
+  "homepage": "https://github.com/AMortalsOdyssey/antigravity-chat-annotator#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AMortalsOdyssey/antigravity-chat-annotator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/AMortalsOdyssey/antigravity-chat-annotator/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "highlighter",
+    "annotations",
+    "comments",
+    "mcp",
+    "mcp-app",
+    "productivity"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "antigravity-chat-annotator": "./bin/cli.mjs",
+    "chat-annotator": "./bin/cli.mjs"
+  },
+  "files": [
+    "plugin.json",
+    "mcp_config.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "SECURITY.md",
+    "assets/",
+    "bin/",
+    "sidecars/",
+    "src/"
+  ],
+  "scripts": {
+    "test": "node --test --test-concurrency=2 tests/*.test.mjs",
+    "audit:release": "node scripts/audit-release.mjs",
+    "daemon": "node sidecars/daemon/main.mjs",
+    "mcp": "node src/mcp-server.mjs",
+    "install:plugin": "node bin/cli.mjs install",
+    "update:plugin": "node bin/cli.mjs update",
+    "doctor": "node bin/cli.mjs doctor",
+    "backup": "node bin/cli.mjs backup"
+  }
+}

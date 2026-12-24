@@ -1,0 +1,7 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Chat Annotator Daemon",
+  "description": "Zero-DOM-mutation chat text highlighter and inline comment runtime for Antigravity."
+}

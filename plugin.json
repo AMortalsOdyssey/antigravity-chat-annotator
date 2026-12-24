@@ -1,0 +1,12 @@
+{
+  "name": "chat-annotator",
+  "displayName": "Chat Annotator",
+  "description": "Zero-DOM-mutation text highlighter and inline comment workbench for Antigravity chat — highlight takeaways, attach review comments, persist per conversation, send batch feedback to the agent, and query via MCP.",
+  "version": "1.8.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "列出当前会话里我标过的所有高亮和待处理评论",
+    "按我在这条会话里留的未解决评论逐条修改方案",
+    "把我刚才标黄的重点整理成一份可导入 Obsidian 的 Markdown 笔记"
+  ]
+}
