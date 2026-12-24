@@ -10,9 +10,29 @@ const __dirname = path.dirname(__filename);
 
 export const RPC_BINDING_NAME = '__agChatAnnotatorRpc';
 export const MAX_RPC_PAYLOAD_BYTES = 256 * 1024;
-export const CLIENT_VERSION = '2.0.0';
+export const MAX_MUTATIONS_PER_SEC = 60;
+export const MAX_CONTEXT_FRAMES = 64;
+export const CLIENT_VERSION = '2.1.0';
 const CLIENT_DIR = path.join(__dirname, 'client');
 const CLIENT_FILES = ['styles.css', 'anchor-engine.js', 'annotator-client.js'];
+const MUTATING_ACTIONS = new Set([
+  'saveSettings',
+  'create',
+  'update',
+  'applyStyleAll',
+  'delete',
+  'restore',
+  'clearResolved',
+  'archiveConversation',
+  'deleteConversation',
+  'purgeDeletedConversations',
+  'addComment',
+  'updateComment',
+  'deleteComment',
+]);
+
+let cachedBundleSig = '';
+let cachedBundleCode = '';
 
 export function computeClientMtimeSignature() {
   try {
@@ -26,6 +46,9 @@ export function computeClientMtimeSignature() {
 }
 
 export function buildClientBundle(bundleSig = computeClientMtimeSignature()) {
+  if (cachedBundleCode && cachedBundleSig === bundleSig) {
+    return cachedBundleCode;
+  }
   const css = fs.readFileSync(path.join(CLIENT_DIR, 'styles.css'), 'utf8');
   const anchorCode = fs.readFileSync(path.join(CLIENT_DIR, 'anchor-engine.js'), 'utf8');
   const clientCode = fs.readFileSync(path.join(CLIENT_DIR, 'annotator-client.js'), 'utf8');
@@ -35,7 +58,7 @@ export function buildClientBundle(bundleSig = computeClientMtimeSignature()) {
     version: CLIENT_VERSION,
     bundleSig,
   });
-  return `(function(){
+  const built = `(function(){
   try {
     if (window.__agChatAnnotator && typeof window.__agChatAnnotator.destroy === 'function') {
       window.__agChatAnnotator.destroy();
@@ -45,6 +68,9 @@ export function buildClientBundle(bundleSig = computeClientMtimeSignature()) {
 ${anchorCode}
 ${clientCode}
 })();`;
+  cachedBundleSig = bundleSig;
+  cachedBundleCode = built;
+  return built;
 }
 
 export const TEARDOWN_EXPRESSION = `(() => {
@@ -55,12 +81,30 @@ export const TEARDOWN_EXPRESSION = `(() => {
   return true;
 })()`;
 
-export function createInjector({ dataDir = null, updater = null, log = console.error } = {}) {
+export function createInjector({
+  dataDir = null,
+  updater = null,
+  hostConversations = null,
+  maxMutationsPerSec = MAX_MUTATIONS_PER_SEC,
+  log = console.error,
+} = {}) {
   const store = createAnnotationStore({ dataDir });
   const attached = new Map(); // targetId -> entry
   let pollTimer = null;
   let stopped = false;
   let scanning = false;
+
+  function consumeMutationQuota(entry) {
+    const now = Date.now();
+    if (!entry.mutWindowStart || now - entry.mutWindowStart >= 1000) {
+      entry.mutWindowStart = now;
+      entry.mutCount = 1;
+      return true;
+    }
+    if (entry.mutCount >= maxMutationsPerSec) return false;
+    entry.mutCount += 1;
+    return true;
+  }
 
   function isTrustedMainFrameContext(entry, executionContextId) {
     if (!entry || !entry.mainFrameId || typeof executionContextId !== 'number') return false;
@@ -110,6 +154,11 @@ export function createInjector({ dataDir = null, updater = null, log = console.e
     }
     if (!req || typeof req !== 'object' || typeof req.id !== 'string' || typeof req.action !== 'string') return;
     const params = req.params && typeof req.params === 'object' ? req.params : {};
+
+    if (MUTATING_ACTIONS.has(req.action) && !consumeMutationQuota(entry)) {
+      await replyRpc(entry, executionContextId, req.id, false, 'rate_limited');
+      return;
+    }
 
     try {
       let data;
@@ -184,6 +233,44 @@ export function createInjector({ dataDir = null, updater = null, log = console.e
           data = res;
           mutatedConvId = res.state.conversationId;
           mutatedState = res.state;
+          break;
+        }
+        case 'archiveConversation': {
+          let nextHostStatus;
+          if (!params.archived && hostConversations?.isConfigured?.()) {
+            const cur = store.loadConversation(params.conversationId);
+            if (cur.hostStatus === 'archived') {
+              const r = await hostConversations.unarchiveConversation(params.conversationId);
+              if (r?.ok) nextHostStatus = 'active';
+            }
+          }
+          const res = store.setConversationArchived({
+            conversationId: params.conversationId,
+            archived: Boolean(params.archived),
+            ...(nextHostStatus ? { hostStatus: nextHostStatus } : {}),
+          });
+          data = res;
+          if (res.state) {
+            mutatedConvId = res.state.conversationId;
+            mutatedState = res.state;
+          }
+          break;
+        }
+        case 'deleteConversation': {
+          const res = store.deleteConversation(params);
+          data = res;
+          mutatedConvId = res.state.conversationId;
+          mutatedState = res.state;
+          break;
+        }
+        case 'purgeDeletedConversations': {
+          data = store.purgeDeletedHostConversations();
+          break;
+        }
+        case 'syncHostStatuses': {
+          data = hostConversations
+            ? await hostConversations.syncIntoStore(store, { force: Boolean(params.force) })
+            : { ok: false, skipped: true, reason: 'unconfigured', updatedCount: 0 };
           break;
         }
         case 'addComment': {
@@ -290,6 +377,14 @@ export function createInjector({ dataDir = null, updater = null, log = console.e
         isDefault: aux.isDefault === true,
         docGen: entry.docGen,
       });
+      if (entry.contextFrames.size > MAX_CONTEXT_FRAMES) {
+        for (const [oldId, meta] of entry.contextFrames.entries()) {
+          if (meta.docGen !== entry.docGen || entry.contextFrames.size > MAX_CONTEXT_FRAMES) {
+            entry.contextFrames.delete(oldId);
+            if (entry.contextFrames.size <= MAX_CONTEXT_FRAMES) break;
+          }
+        }
+      }
     });
 
     session.on('Runtime.executionContextDestroyed', (params) => {

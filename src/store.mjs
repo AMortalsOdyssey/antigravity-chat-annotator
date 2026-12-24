@@ -11,6 +11,7 @@ export const VALID_COLORS = Object.freeze(['amber', 'sage', 'cobalt', 'coral']);
 export const VALID_STYLES = Object.freeze(['watercolor', 'marker', 'underline', 'wavy']);
 export const VALID_UPDATE_MODES = Object.freeze(['off', 'notify', 'auto']);
 export const VALID_LANGUAGES = Object.freeze(['auto', 'zh', 'en']);
+export const VALID_HOST_STATUSES = Object.freeze(['active', 'archived', 'deleted']);
 export const COLOR_META = Object.freeze({
   amber: { id: 'amber', label: '重点', enLabel: 'Key' },
   sage: { id: 'sage', label: '确认', enLabel: 'Confirmed' },
@@ -40,8 +41,23 @@ const MAX_PROJECT_ID_LEN = 160;
 const MAX_PROJECT_NAME_LEN = 120;
 const MAX_ANNOTATIONS_PER_CONV = 500;
 const MAX_COMMENTS_PER_ANN = 100;
+const MAX_CONVERSATIONS = 2000;
+const MAX_TOTAL_ANNOTATIONS = 25_000;
+const MAX_CORRUPT_FILES = 30;
 const LOCK_STALE_MS = 10_000;
 const LOCK_WAIT_MS = 3_000;
+
+export const STORE_LIMITS = Object.freeze({
+  MAX_EXACT_LEN,
+  MAX_CONTEXT_LEN,
+  MAX_COMMENT_LEN,
+  MAX_TITLE_LEN,
+  MAX_ANNOTATIONS_PER_CONV,
+  MAX_COMMENTS_PER_ANN,
+  MAX_CONVERSATIONS,
+  MAX_TOTAL_ANNOTATIONS,
+  MAX_CORRUPT_FILES,
+});
 
 export function resolveDataDir(overrideDir = null) {
   const raw =
@@ -78,9 +94,19 @@ function normalizeStyle(style, fallback = '') {
   return VALID_STYLES.includes(s) ? s : fallback;
 }
 
-function normalizeUpdateMode(mode, fallback = 'notify') {
+function normalizeUpdateMode(mode, fallback = 'auto') {
   const m = String(mode || '').trim().toLowerCase();
   return VALID_UPDATE_MODES.includes(m) ? m : fallback;
+}
+
+function normalizeHostStatus(status, fallback = 'active') {
+  const s = String(status || '').trim().toLowerCase();
+  return VALID_HOST_STATUSES.includes(s) ? s : fallback;
+}
+
+export function isConversationArchivedRecord(rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  return Boolean(rec.archived || rec.hostStatus === 'archived' || rec.hostStatus === 'deleted');
 }
 
 function clipText(val, maxLen) {
@@ -150,11 +176,11 @@ function sleepSyncMs(ms) {
 /**
  * Durable atomic write with fsync + rolling .bak copy of previous valid file.
  */
-export function writeJsonAtomicSync(filePath, obj, { keepBackup = true } = {}) {
+export function writeJsonAtomicSync(filePath, obj, { keepBackup = true, compact = false } = {}) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  const data = `${JSON.stringify(obj, null, 2)}\n`;
+  const data = compact ? `${JSON.stringify(obj)}\n` : `${JSON.stringify(obj, null, 2)}\n`;
 
   let fd = null;
   try {
@@ -230,6 +256,25 @@ function quarantineCorruptFile(filePath, corruptDir) {
     try {
       fs.chmodSync(dest, 0o600);
     } catch {}
+    // Bound corrupted/ quarantine directory size to prevent unbounded disk bloat
+    try {
+      const files = fs
+        .readdirSync(corruptDir)
+        .map((name) => {
+          const fp = path.join(corruptDir, name);
+          let mtimeMs = 0;
+          try {
+            mtimeMs = fs.statSync(fp).mtimeMs;
+          } catch {}
+          return { fp, mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (let i = MAX_CORRUPT_FILES; i < files.length; i++) {
+        try {
+          fs.unlinkSync(files[i].fp);
+        } catch {}
+      }
+    } catch {}
   } catch {}
 }
 
@@ -254,14 +299,24 @@ function readJsonWithBackupSync(filePath, corruptDir) {
   return { data: null, recovered: false };
 }
 
-export function createAnnotationStore({ dataDir = null } = {}) {
+export function createAnnotationStore({
+  dataDir = null,
+  maxConversations = MAX_CONVERSATIONS,
+  maxAnnotationsPerConv = MAX_ANNOTATIONS_PER_CONV,
+  maxTotalAnnotations = MAX_TOTAL_ANNOTATIONS,
+} = {}) {
   const rootDir = resolveDataDir(dataDir);
   const convDir = path.join(rootDir, 'conversations');
   const corruptDir = path.join(rootDir, 'corrupted');
   const indexPath = path.join(rootDir, 'index.json');
   const settingsPath = path.join(rootDir, 'settings.json');
   const lockPath = path.join(rootDir, '.store.lock');
+  const convLimit = Math.max(1, Number(maxConversations) || MAX_CONVERSATIONS);
+  const perConvLimit = Math.max(1, Number(maxAnnotationsPerConv) || MAX_ANNOTATIONS_PER_CONV);
+  const totalAnnLimit = Math.max(1, Number(maxTotalAnnotations) || MAX_TOTAL_ANNOTATIONS);
   let lockDepth = 0;
+  let cachedIndex = null;
+  let cachedIndexSig = '';
 
   function ensureDirs() {
     fs.mkdirSync(rootDir, { recursive: true, mode: 0o700 });
@@ -350,11 +405,16 @@ export function createAnnotationStore({ dataDir = null } = {}) {
         if (cmts > 0) unresolvedCommentCount += 1;
       }
     }
+    const hostStatus = normalizeHostStatus(convData.hostStatus, 'active');
+    const archived = Boolean(convData.archived);
     return {
       conversationId: convData.conversationId,
       conversationTitle: convData.conversationTitle || '',
       projectId: convData.projectId || '',
       projectName: convData.projectName || '',
+      archived,
+      hostStatus,
+      ...(convData.archivedAt ? { archivedAt: convData.archivedAt } : {}),
       annotationCount: list.length,
       commentCount,
       commentedAnnotationCount,
@@ -363,6 +423,19 @@ export function createAnnotationStore({ dataDir = null } = {}) {
       unresolvedCommentCount,
       updatedAt: convData.updatedAt,
     };
+  }
+
+  function writeIndex(idx) {
+    const convCount = Object.keys(idx.conversations || {}).length;
+    writeJsonAtomicSync(indexPath, idx, { compact: convCount > 100 });
+    try {
+      const st = fs.statSync(indexPath);
+      cachedIndex = idx;
+      cachedIndexSig = `${Math.trunc(st.mtimeMs)}:${st.size}`;
+    } catch {
+      cachedIndex = null;
+      cachedIndexSig = '';
+    }
   }
 
   function rebuildIndexFromDisk() {
@@ -382,11 +455,24 @@ export function createAnnotationStore({ dataDir = null } = {}) {
       if (!cid) continue;
       next.conversations[cid] = summarizeConvForIndex({ ...data, conversationId: cid });
     }
-    writeJsonAtomicSync(indexPath, next);
+    writeIndex(next);
     return next;
   }
 
   function readIndex() {
+    try {
+      if (fs.existsSync(indexPath)) {
+        const st = fs.statSync(indexPath);
+        const sig = `${Math.trunc(st.mtimeMs)}:${st.size}`;
+        if (cachedIndex && cachedIndexSig === sig) {
+          return cachedIndex;
+        }
+      } else {
+        cachedIndex = null;
+        cachedIndexSig = '';
+      }
+    } catch {}
+
     const { data: parsed } = readJsonWithBackupSync(indexPath, corruptDir);
     if (!parsed || typeof parsed !== 'object' || !parsed.conversations || typeof parsed.conversations !== 'object') {
       // Auto-rebuild if conversations/*.json exist on disk!
@@ -407,6 +493,11 @@ export function createAnnotationStore({ dataDir = null } = {}) {
         }
       } catch {}
     }
+    try {
+      const st = fs.statSync(indexPath);
+      cachedIndex = parsed;
+      cachedIndexSig = `${Math.trunc(st.mtimeMs)}:${st.size}`;
+    } catch {}
     return parsed;
   }
 
@@ -418,7 +509,7 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     } else {
       idx.conversations[convData.conversationId] = summarizeConvForIndex(convData);
     }
-    writeJsonAtomicSync(indexPath, idx);
+    writeIndex(idx);
   }
 
   function loadConversation(conversationId) {
@@ -433,6 +524,9 @@ export function createAnnotationStore({ dataDir = null } = {}) {
         conversationTitle: '',
         projectId: '',
         projectName: '',
+        archived: false,
+        hostStatus: 'active',
+        archivedAt: null,
         updatedAt: null,
         annotations: [],
       };
@@ -444,6 +538,9 @@ export function createAnnotationStore({ dataDir = null } = {}) {
       conversationTitle: typeof parsed.conversationTitle === 'string' ? parsed.conversationTitle : '',
       projectId: typeof parsed.projectId === 'string' ? parsed.projectId : '',
       projectName: typeof parsed.projectName === 'string' ? parsed.projectName : '',
+      archived: Boolean(parsed.archived),
+      hostStatus: normalizeHostStatus(parsed.hostStatus, 'active'),
+      archivedAt: parsed.archivedAt || null,
       updatedAt: parsed.updatedAt || null,
       annotations: parsed.annotations,
     };
@@ -591,6 +688,9 @@ export function createAnnotationStore({ dataDir = null } = {}) {
       conversationTitle: conv.conversationTitle,
       projectId: conv.projectId,
       projectName: conv.projectName,
+      archived: Boolean(conv.archived),
+      hostStatus: normalizeHostStatus(conv.hostStatus, 'active'),
+      convArchived: isConversationArchivedRecord(conv),
       updatedAt: conv.updatedAt,
       total: conv.annotations.length,
       unresolvedCount,
@@ -598,6 +698,20 @@ export function createAnnotationStore({ dataDir = null } = {}) {
       highlightOnlyCount,
       annotations: items,
     };
+  }
+
+  function assertGlobalCapacity(conversationId, incomingCount = 1) {
+    const idx = readIndex();
+    const entries = Object.values(idx.conversations || {});
+    const isExistingConv = Boolean(idx.conversations && idx.conversations[conversationId]);
+    if (!isExistingConv && entries.length >= convLimit) {
+      throw new Error(`Conversation limit (${convLimit}) reached; archive or delete old conversations first`);
+    }
+    let totalCount = 0;
+    for (const c of entries) totalCount += Number(c.annotationCount || 0);
+    if (totalCount + incomingCount > totalAnnLimit) {
+      throw new Error(`Global annotation limit (${totalAnnLimit}) reached; clean up old annotations first`);
+    }
   }
 
   function createAnnotation({
@@ -612,11 +726,23 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     author = 'user',
     source = 'manual',
   }) {
+    // O(1) lock-free fast-path rejection using cached index so 10k+ burst floods cause ZERO disk churn!
+    const preCid = String(conversationId || '').trim();
+    if (preCid) {
+      const preIdx = readIndex();
+      const preSummary = preIdx.conversations?.[preCid];
+      if (preSummary && Number(preSummary.annotationCount || 0) >= perConvLimit) {
+        throw new Error(`Annotation limit (${perConvLimit}) reached for this conversation`);
+      }
+    }
     return withWriteLock(() => {
       const conv = loadConversation(conversationId);
-      if (conv.annotations.length >= MAX_ANNOTATIONS_PER_CONV) {
-        throw new Error(`Annotation limit (${MAX_ANNOTATIONS_PER_CONV}) reached for this conversation`);
+      if (conv.annotations.length >= perConvLimit) {
+        throw new Error(`Annotation limit (${perConvLimit}) reached for this conversation`);
       }
+      assertGlobalCapacity(conv.conversationId, 1);
+      // If user explicitly annotates a conversation again, keep it active in current view
+      if (conv.hostStatus === 'deleted') conv.hostStatus = 'active';
       applyConvMetadata(conv, { conversationTitle, projectId, projectName });
       const now = new Date().toISOString();
       const normAnchor = normalizeAnchor(anchor);
@@ -656,17 +782,26 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     conversationTitle = '',
     projectId = '',
     projectName = '',
+    archived = undefined,
+    hostStatus = undefined,
   }) {
     return withWriteLock(() => {
       const conv = loadConversation(conversationId);
       applyConvMetadata(conv, { conversationTitle, projectId, projectName });
+      if (typeof archived === 'boolean') {
+        conv.archived = archived;
+        conv.archivedAt = archived ? conv.archivedAt || new Date().toISOString() : null;
+      }
+      if (hostStatus !== undefined) {
+        conv.hostStatus = normalizeHostStatus(hostStatus, conv.hostStatus || 'active');
+      }
       const existingIds = new Set(conv.annotations.map((a) => a.id));
       const restored = [];
       for (const raw of Array.isArray(items) ? items : []) {
         if (!raw || typeof raw !== 'object') continue;
         const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : makeId('ann');
         if (existingIds.has(id)) continue;
-        if (conv.annotations.length >= MAX_ANNOTATIONS_PER_CONV) break;
+        if (conv.annotations.length >= perConvLimit) break;
         const normAnchor = normalizeAnchor(raw.anchor);
         const now = new Date().toISOString();
         const comments = Array.isArray(raw.comments)
@@ -770,6 +905,118 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     });
   }
 
+  function setConversationArchived({ conversationId, archived = true, hostStatus = undefined }) {
+    return withWriteLock(() => {
+      const conv = loadConversation(conversationId);
+      if (conv.annotations.length === 0) {
+        return { updated: false, state: conv };
+      }
+      const nextArchived = Boolean(archived);
+      conv.archived = nextArchived;
+      conv.archivedAt = nextArchived ? new Date().toISOString() : null;
+      if (hostStatus !== undefined) {
+        conv.hostStatus = normalizeHostStatus(hostStatus, conv.hostStatus || 'active');
+      } else if (!nextArchived && conv.hostStatus === 'archived') {
+        // Explicit user unarchive brings host-archived view back if host unarchive also succeeded
+        conv.hostStatus = 'active';
+      }
+      saveConversation(conv);
+      return {
+        updated: true,
+        archived: conv.archived,
+        hostStatus: conv.hostStatus,
+        convArchived: isConversationArchivedRecord(conv),
+        state: conv,
+      };
+    });
+  }
+
+  function deleteConversation({ conversationId }) {
+    return withWriteLock(() => {
+      const conv = loadConversation(conversationId);
+      const deleted = conv.annotations.slice();
+      const meta = {
+        conversationId: conv.conversationId,
+        conversationTitle: conv.conversationTitle,
+        projectId: conv.projectId,
+        projectName: conv.projectName,
+        archived: Boolean(conv.archived),
+        hostStatus: normalizeHostStatus(conv.hostStatus, 'active'),
+      };
+      if (deleted.length === 0) {
+        return { deletedCount: 0, deleted: [], meta, state: conv };
+      }
+      conv.annotations = [];
+      saveConversation(conv);
+      return { deletedCount: deleted.length, deleted, meta, state: conv };
+    });
+  }
+
+  function syncHostStatuses(statusMap = {}) {
+    if (!statusMap || typeof statusMap !== 'object') return { updatedCount: 0, changedIds: [] };
+    return withWriteLock(() => {
+      const idx = readIndex();
+      let indexDirty = false;
+      const changedIds = [];
+      for (const [cid, info] of Object.entries(statusMap)) {
+        if (!info || typeof info !== 'object') continue;
+        const summary = idx.conversations?.[cid];
+        if (!summary) continue;
+        const nextStatus = normalizeHostStatus(info.hostStatus, summary.hostStatus || 'active');
+        const nextTitle = info.conversationTitle ? clipText(String(info.conversationTitle).trim(), MAX_TITLE_LEN) : '';
+        const statusChanged = (summary.hostStatus || 'active') !== nextStatus;
+        const titleChanged = Boolean(nextTitle && nextTitle !== summary.conversationTitle);
+        if (!statusChanged && !titleChanged) continue;
+
+        const conv = loadConversation(cid);
+        if (conv.annotations.length === 0) continue;
+        if (statusChanged) conv.hostStatus = nextStatus;
+        if (titleChanged) conv.conversationTitle = nextTitle;
+        conv.schemaVersion = SCHEMA_VERSION;
+        const fp = convFilePath(cid);
+        writeJsonAtomicSync(fp, conv);
+        idx.conversations[cid] = summarizeConvForIndex(conv);
+        indexDirty = true;
+        changedIds.push(cid);
+      }
+      if (indexDirty) writeIndex(idx);
+      return { updatedCount: changedIds.length, changedIds };
+    });
+  }
+
+  function purgeDeletedHostConversations() {
+    return withWriteLock(() => {
+      const idx = readIndex();
+      const deletedConvs = Object.values(idx.conversations || {}).filter((c) => c.hostStatus === 'deleted');
+      if (deletedConvs.length === 0) return { purgedConversations: 0, purgedAnnotations: 0, snapshots: [] };
+      const snapshots = [];
+      let purgedAnnotations = 0;
+      for (const summary of deletedConvs) {
+        const conv = loadConversation(summary.conversationId);
+        if (conv.annotations.length === 0) continue;
+        snapshots.push({
+          conversationId: conv.conversationId,
+          conversationTitle: conv.conversationTitle,
+          projectId: conv.projectId,
+          projectName: conv.projectName,
+          archived: Boolean(conv.archived),
+          hostStatus: 'deleted',
+          annotations: conv.annotations.slice(),
+        });
+        purgedAnnotations += conv.annotations.length;
+        const fp = convFilePath(conv.conversationId);
+        for (const target of [fp, `${fp}.bak`]) {
+          try {
+            if (fs.existsSync(target)) fs.unlinkSync(target);
+          } catch {}
+        }
+        delete idx.conversations[conv.conversationId];
+      }
+      writeIndex(idx);
+      return { purgedConversations: snapshots.length, purgedAnnotations, snapshots };
+    });
+  }
+
   function addComment({ conversationId, annotationId, body, author = 'user' }) {
     return withWriteLock(() => {
       const conv = loadConversation(conversationId);
@@ -828,24 +1075,39 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     });
   }
 
-  function listConversations({ projectId = null, limit = 100 } = {}) {
+  function listConversations({ projectId = null, archived = 'all', limit = 100 } = {}) {
     const idx = readIndex();
     let list = Object.values(idx.conversations || {});
     if (projectId !== null && projectId !== undefined && projectId !== '') {
       const target = String(projectId);
       list = list.filter((c) => (target === '__unassigned__' ? !c.projectId : c.projectId === target));
     }
+    if (archived === 'active') {
+      list = list.filter((c) => !isConversationArchivedRecord(c));
+    } else if (archived === 'archived') {
+      list = list.filter((c) => isConversationArchivedRecord(c));
+    }
     list.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-    const max = Math.max(1, Math.min(300, Number(limit) || 100));
+    const max = Math.max(1, Math.min(convLimit, Number(limit) || 100));
     return list.slice(0, max);
   }
 
   function listProjects() {
-    const convs = listConversations({ limit: 300 });
+    const convs = listConversations({ limit: Math.min(convLimit, 500) });
     const map = new Map();
+    let archivedConvCount = 0;
+    let archivedAnnotationCount = 0;
+    let deletedHostConvCount = 0;
     for (const c of convs) {
       const pid = c.projectId || '__unassigned__';
       const pname = c.projectName || (c.projectId ? c.projectId : '未归属项目');
+      const hostStatus = normalizeHostStatus(c.hostStatus, 'active');
+      const convArchived = isConversationArchivedRecord(c);
+      if (convArchived) {
+        archivedConvCount += 1;
+        archivedAnnotationCount += Number(c.annotationCount || 0);
+      }
+      if (hostStatus === 'deleted') deletedHostConvCount += 1;
       if (!map.has(pid)) {
         map.set(pid, {
           projectId: pid,
@@ -854,6 +1116,8 @@ export function createAnnotationStore({ dataDir = null } = {}) {
           commentCount: 0,
           unresolvedCount: 0,
           conversationCount: 0,
+          activeAnnotationCount: 0,
+          archivedConversationCount: 0,
           updatedAt: c.updatedAt || '',
           conversations: [],
         });
@@ -863,10 +1127,15 @@ export function createAnnotationStore({ dataDir = null } = {}) {
       p.commentCount += Number(c.commentCount || 0);
       p.unresolvedCount += Number(c.unresolvedCount || 0);
       p.conversationCount += 1;
+      if (convArchived) p.archivedConversationCount += 1;
+      else p.activeAnnotationCount += Number(c.annotationCount || 0);
       if (String(c.updatedAt || '') > String(p.updatedAt || '')) p.updatedAt = c.updatedAt || '';
       p.conversations.push({
         conversationId: c.conversationId,
         conversationTitle: c.conversationTitle || `会话 ${c.conversationId.slice(0, 8)}`,
+        archived: Boolean(c.archived),
+        hostStatus,
+        convArchived,
         annotationCount: Number(c.annotationCount || 0),
         commentCount: Number(c.commentCount || 0),
         unresolvedCount: Number(c.unresolvedCount || 0),
@@ -886,7 +1155,15 @@ export function createAnnotationStore({ dataDir = null } = {}) {
         acc.conversationCount += p.conversationCount;
         return acc;
       },
-      { annotationCount: 0, commentCount: 0, unresolvedCount: 0, conversationCount: 0 }
+      {
+        annotationCount: 0,
+        commentCount: 0,
+        unresolvedCount: 0,
+        conversationCount: 0,
+        archivedConvCount,
+        archivedAnnotationCount,
+        deletedHostConvCount,
+      }
     );
     return { projects, totals };
   }
@@ -898,16 +1175,23 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     color = '',
     query = '',
     onlyUnresolved = false,
+    archived = 'all',
     limit = 200,
   } = {}) {
     const max = Math.max(1, Math.min(500, Number(limit) || 200));
     const targetConvs = conversationId
       ? [{ conversationId }]
-      : listConversations({ projectId: projectId || null, limit: 200 });
+      : listConversations({ projectId: projectId || null, archived, limit: 250 });
 
     const hits = [];
     for (const summary of targetConvs) {
       const conv = loadConversation(summary.conversationId);
+      const convArchived = isConversationArchivedRecord(conv);
+      if (conversationId) {
+        if (archived === 'active' && convArchived) continue;
+        if (archived === 'archived' && !convArchived) continue;
+      }
+      const hostStatus = normalizeHostStatus(conv.hostStatus, 'active');
       for (const ann of conv.annotations) {
         if (!matchAnnotationFilters(ann, { kind, color, query, onlyUnresolved })) continue;
         hits.push({
@@ -915,6 +1199,9 @@ export function createAnnotationStore({ dataDir = null } = {}) {
           conversationTitle: conv.conversationTitle || `会话 ${conv.conversationId.slice(0, 8)}`,
           projectId: conv.projectId || '__unassigned__',
           projectName: conv.projectName || (conv.projectId ? conv.projectId : '未归属项目'),
+          convArchived,
+          archived: Boolean(conv.archived),
+          hostStatus,
           ...ann,
         });
         if (hits.length >= max) return { count: hits.length, hits };
@@ -930,13 +1217,14 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     kind = 'all',
     color = '',
     onlyUnresolved = false,
+    archived = 'all',
     limit = 50,
   } = {}) {
-    return queryAnnotations({ projectId, conversationId, kind, color, query, onlyUnresolved, limit }).hits;
+    return queryAnnotations({ projectId, conversationId, kind, color, query, onlyUnresolved, archived, limit }).hits;
   }
 
   function createBackupSnapshot() {
-    const convs = listConversations({ limit: 300 }).map((c) => loadConversation(c.conversationId));
+    const convs = listConversations({ limit: convLimit }).map((c) => loadConversation(c.conversationId));
     const settings = getSettings();
     delete settings._persisted;
     return {
@@ -1107,6 +1395,10 @@ export function createAnnotationStore({ dataDir = null } = {}) {
     applyStyleToAll,
     deleteAnnotation,
     clearResolved,
+    setConversationArchived,
+    deleteConversation,
+    syncHostStatuses,
+    purgeDeletedHostConversations,
     addComment,
     updateComment,
     deleteComment,

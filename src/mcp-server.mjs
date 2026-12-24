@@ -11,8 +11,9 @@ const __dirname = path.dirname(__filename);
 
 const SERVER_INFO = {
   name: 'chat-annotator',
-  version: '2.0.0',
+  version: '2.1.0',
 };
+const MAX_MCP_LINE_BYTES = 512 * 1024;
 
 const PROTOCOL_VERSION = '2024-11-05';
 export const HUB_RESOURCE_URI = 'ui://chat-annotator/hub.html';
@@ -178,10 +179,24 @@ export const TOOLS = [
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['toggleResolved', 'addComment', 'delete', 'restore', 'exportMarkdown'] },
+        action: {
+          type: 'string',
+          enum: [
+            'toggleResolved',
+            'addComment',
+            'delete',
+            'restore',
+            'archiveConversation',
+            'deleteConversation',
+            'purgeDeletedConversations',
+            'exportMarkdown',
+          ],
+        },
         conversationId: { type: 'string' },
         annotationId: { type: 'string' },
         resolved: { type: 'boolean' },
+        archived: { type: 'boolean' },
+        hostStatus: { type: 'string' },
         body: { type: 'string' },
         annotations: { type: 'array', items: { type: 'object' } },
         projectId: { type: 'string' },
@@ -271,9 +286,23 @@ export function createMcpHandler({ dataDir = null, hubHtmlPath = HUB_HTML_PATH }
             conversationTitle: a.conversationTitle || '',
             projectId: a.projectId || '',
             projectName: a.projectName || '',
+            archived: typeof a.archived === 'boolean' ? a.archived : undefined,
+            hostStatus: a.hostStatus,
             annotations: a.annotations || [],
           });
           out = { ok: true, restoredCount: res.restored.length };
+        } else if (act === 'archiveConversation') {
+          const res = store.setConversationArchived({
+            conversationId: a.conversationId,
+            archived: Boolean(a.archived),
+          });
+          out = { ok: true, archived: res.archived, hostStatus: res.hostStatus };
+        } else if (act === 'deleteConversation') {
+          const res = store.deleteConversation({ conversationId: a.conversationId });
+          out = { ok: true, deletedCount: res.deletedCount, deleted: res.deleted, meta: res.meta };
+        } else if (act === 'purgeDeletedConversations') {
+          const res = store.purgeDeletedHostConversations();
+          out = { ok: true, ...res };
         } else if (act === 'exportMarkdown') {
           const md = store.exportScopedMarkdown({
             projectId: a.projectId || '',
@@ -470,6 +499,12 @@ function runStdioServer() {
   const { handleMessage } = createMcpHandler();
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
+    if (Buffer.byteLength(line, 'utf8') > MAX_MCP_LINE_BYTES) {
+      process.stdout.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds maximum size limit' } })}\n`
+      );
+      return;
+    }
     const trimmed = line.trim();
     if (!trimmed) return;
     let parsed;

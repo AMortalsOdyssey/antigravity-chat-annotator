@@ -125,6 +125,26 @@
       groupNow: '当前 · ',
       groupCount: (n) => `${n} 条`,
       unassignedProject: '未归属项目',
+      // Archive & Deleted Conversation Lifecycle
+      archiveConv: '归档此会话',
+      unarchiveConv: '还原此会话',
+      archiveCurBtn: '归档',
+      unarchiveCurBtn: '已归档 · 还原',
+      archiveCurTitle: '将本会话全部高亮与评论收拢至「已归档」',
+      unarchiveCurTitle: '将本会话从「已归档」还原到活跃列表',
+      deleteConv: '删除整组标注（可撤销）',
+      archiveDrawerTitle: (c, n) => `已归档 · ${c} 个会话 · ${n} 条`,
+      archiveNavTitle: (c) => `已归档 (${c})`,
+      badgeArchived: '已归档',
+      badgeDeleted: '原会话已删',
+      clearDeletedBtn: (n) => `清空已删残留 (${n})`,
+      clearDeletedTitle: '清空全部原会话已删的残留标注（可撤销）',
+      toastArchived: '已将该会话全部标记与评论收拢至「已归档」',
+      toastUnarchived: '已还原该会话标记',
+      toastDeletedConv: (n) => `已删除该会话全部 ${n} 条标记`,
+      toastPurgedDeleted: (c, n) => `已清空 ${c} 个已删会话的 ${n} 条残留标记`,
+      toastConvDeleted: '原会话已删除，可直接复制或引用其标记',
+      toastConvArchived: (title) => `「${title}」已归档，可先在「已归档」中还原后再打开`,
       // Settings
       setModeLabel: '划词方式',
       setModeDescClick: '点标高亮：划选或双击只显示右上角标记钮，复制零干扰。',
@@ -281,6 +301,26 @@
       groupNow: 'Now · ',
       groupCount: (n) => `${n}`,
       unassignedProject: 'Unassigned',
+      // Archive & Deleted Conversation Lifecycle
+      archiveConv: 'Archive chat',
+      unarchiveConv: 'Restore chat',
+      archiveCurBtn: 'Archive',
+      unarchiveCurBtn: 'Archived · Restore',
+      archiveCurTitle: 'Move all highlights & notes in this chat into Archived',
+      unarchiveCurTitle: 'Restore this chat from Archived',
+      deleteConv: 'Delete all notes in chat (undoable)',
+      archiveDrawerTitle: (c, n) => `Archived · ${c} ${c === 1 ? 'chat' : 'chats'} · ${n}`,
+      archiveNavTitle: (c) => `Archived (${c})`,
+      badgeArchived: 'Archived',
+      badgeDeleted: 'Deleted',
+      clearDeletedBtn: (n) => `Clear deleted (${n})`,
+      clearDeletedTitle: 'Remove annotations from deleted chats (undoable)',
+      toastArchived: 'Moved chat highlights & notes to Archived',
+      toastUnarchived: 'Restored chat annotations',
+      toastDeletedConv: (n) => `Deleted all ${n} annotations in chat`,
+      toastPurgedDeleted: (c, n) => `Cleared ${n} notes across ${c} deleted chats`,
+      toastConvDeleted: 'Original chat was deleted — copy or quote its notes directly',
+      toastConvArchived: (title) => `"${title}" is archived — restore it first or open from archive`,
       setModeLabel: 'Selection Mode',
       setModeDescClick: 'Click Badge: shows a top-right mark button; copying never triggers highlights.',
       setModeDescInstant: 'Instant: dragging highlights immediately (double-click stays safe).',
@@ -465,6 +505,8 @@
     caretDown: 'M6 9l6 6 6-6',
     back: 'M15 18l-6-6 6-6',
     highlighter: 'M15.2 4.8l4 4L9.4 18.6 4.5 20l1.4-4.9L15.2 4.8z M12.8 7.2l4 4',
+    archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
+    unarchive: 'M21 8v13H3V8M1 3h22v5H1zM12 17v-6m-3 3l3-3 3 3',
   };
 
   function el(tag, attrs, text) {
@@ -1199,11 +1241,24 @@
       });
     }
 
-    return { call, onResponse };
+    function dispose() {
+      for (const p of pending.values()) {
+        clearTimeout(p.timer);
+        try {
+          p.reject(new Error('RPC client disposed'));
+        } catch {}
+      }
+      pending.clear();
+    }
+
+    return { call, onResponse, dispose };
   }
 
   function createBrowserFallbackStore() {
     const STORAGE_KEY = 'ag_chat_annotator_fallback_v1';
+    const MAX_FB_CONVS = 50;
+    const MAX_FB_PER_CONV = 500;
+    const isRecArchived = (c) => Boolean(c && (c.archived || c.hostStatus === 'archived' || c.hostStatus === 'deleted'));
     const loadAll = () => {
       try {
         return JSON.parse(win.localStorage?.getItem(STORAGE_KEY) || '{}') || {};
@@ -1213,6 +1268,13 @@
     };
     const saveAll = (db) => {
       try {
+        const keys = Object.keys(db);
+        if (keys.length > MAX_FB_CONVS) {
+          keys
+            .sort((a, b) => String(db[a]?.updatedAt || '').localeCompare(String(db[b]?.updatedAt || '')))
+            .slice(0, keys.length - MAX_FB_CONVS)
+            .forEach((k) => delete db[k]);
+        }
         win.localStorage?.setItem(STORAGE_KEY, JSON.stringify(db));
       } catch {}
     };
@@ -1223,6 +1285,8 @@
           conversationTitle: title || '',
           projectId: pid || '',
           projectName: pname || '',
+          archived: false,
+          hostStatus: 'active',
           updatedAt: null,
           annotations: [],
         };
@@ -1263,10 +1327,13 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.0.0', latestVersion: BOOT.version || '2.0.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.1.0', latestVersion: BOOT.version || '2.1.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.0.0' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.1.0' };
+        }
+        if (action === 'syncHostStatuses') {
+          return { ok: true, skipped: true, updatedCount: 0 };
         }
         if (action === 'list') {
           const c = db[params.conversationId] || {
@@ -1274,9 +1341,11 @@
             conversationTitle: '',
             projectId: '',
             projectName: '',
+            archived: false,
+            hostStatus: 'active',
             annotations: [],
           };
-          return { ...c, total: c.annotations.length };
+          return { ...c, archived: Boolean(c.archived), hostStatus: c.hostStatus || 'active', convArchived: isRecArchived(c), total: c.annotations.length };
         }
         if (action === 'syncMeta') {
           const c = db[params.conversationId];
@@ -1289,6 +1358,9 @@
         }
         if (action === 'create') {
           const c = ensureConv(db, params.conversationId, params.conversationTitle, params.projectId, params.projectName);
+          if (c.annotations.length >= MAX_FB_PER_CONV) {
+            throw new Error(`Annotation limit (${MAX_FB_PER_CONV}) reached`);
+          }
           const ann = {
             id: uid('ann'),
             color: params.color || 'amber',
@@ -1309,10 +1381,12 @@
         }
         if (action === 'restore') {
           const c = ensureConv(db, params.conversationId, params.conversationTitle, params.projectId, params.projectName);
+          if (typeof params.archived === 'boolean') c.archived = params.archived;
+          if (params.hostStatus) c.hostStatus = params.hostStatus;
           const ids = new Set(c.annotations.map((a) => a.id));
           const restored = [];
           for (const raw of params.annotations || []) {
-            if (!raw || ids.has(raw.id)) continue;
+            if (!raw || ids.has(raw.id) || c.annotations.length >= MAX_FB_PER_CONV) continue;
             c.annotations.push(raw);
             ids.add(raw.id);
             restored.push(raw);
@@ -1321,6 +1395,52 @@
           c.updatedAt = now;
           saveAll(db);
           return { restored, state: c };
+        }
+        if (action === 'archiveConversation') {
+          const c = db[params.conversationId];
+          if (!c || !c.annotations?.length) return { updated: false };
+          c.archived = Boolean(params.archived);
+          if (!c.archived && c.hostStatus === 'archived') c.hostStatus = 'active';
+          c.updatedAt = now;
+          saveAll(db);
+          return { updated: true, archived: c.archived, hostStatus: c.hostStatus || 'active', convArchived: isRecArchived(c), state: c };
+        }
+        if (action === 'deleteConversation') {
+          const c = db[params.conversationId];
+          if (!c || !c.annotations?.length) return { deletedCount: 0, deleted: [], meta: null, state: { conversationId: params.conversationId, annotations: [] } };
+          const deleted = c.annotations.slice();
+          const meta = {
+            conversationId: c.conversationId,
+            conversationTitle: c.conversationTitle || '',
+            projectId: c.projectId || '',
+            projectName: c.projectName || '',
+            archived: Boolean(c.archived),
+            hostStatus: c.hostStatus || 'active',
+          };
+          delete db[params.conversationId];
+          saveAll(db);
+          return { deletedCount: deleted.length, deleted, meta, state: { ...meta, annotations: [] } };
+        }
+        if (action === 'purgeDeletedConversations') {
+          const snapshots = [];
+          let purgedAnnotations = 0;
+          for (const [cid, c] of Object.entries(db)) {
+            if (c?.hostStatus === 'deleted' && c.annotations?.length) {
+              snapshots.push({
+                conversationId: cid,
+                conversationTitle: c.conversationTitle || '',
+                projectId: c.projectId || '',
+                projectName: c.projectName || '',
+                archived: Boolean(c.archived),
+                hostStatus: 'deleted',
+                annotations: c.annotations.slice(),
+              });
+              purgedAnnotations += c.annotations.length;
+              delete db[cid];
+            }
+          }
+          saveAll(db);
+          return { purgedConversations: snapshots.length, purgedAnnotations, snapshots };
         }
         if (action === 'update') {
           const c = ensureConv(db, params.conversationId);
@@ -1398,11 +1518,21 @@
         }
         if (action === 'listProjects') {
           const map = new Map();
-          const totals = { annotationCount: 0, commentCount: 0, unresolvedCount: 0, conversationCount: 0 };
+          const totals = {
+            annotationCount: 0,
+            commentCount: 0,
+            unresolvedCount: 0,
+            conversationCount: 0,
+            archivedConvCount: 0,
+            archivedAnnotationCount: 0,
+            deletedHostConvCount: 0,
+          };
           for (const c of Object.values(db)) {
             if (!c.annotations?.length) continue;
             const pid = c.projectId || '__unassigned__';
             const pname = c.projectName || (c.projectId ? c.projectId : '未归属项目');
+            const convArchived = isRecArchived(c);
+            const hostStatus = c.hostStatus || 'active';
             if (!map.has(pid)) {
               map.set(pid, {
                 projectId: pid,
@@ -1411,6 +1541,8 @@
                 commentCount: 0,
                 unresolvedCount: 0,
                 conversationCount: 0,
+                activeAnnotationCount: 0,
+                archivedConversationCount: 0,
                 updatedAt: c.updatedAt || '',
                 conversations: [],
               });
@@ -1423,9 +1555,20 @@
             p.commentCount += cCnt;
             p.unresolvedCount += uCnt;
             p.conversationCount += 1;
+            if (convArchived) {
+              p.archivedConversationCount += 1;
+              totals.archivedConvCount += 1;
+              totals.archivedAnnotationCount += aCnt;
+            } else {
+              p.activeAnnotationCount += aCnt;
+            }
+            if (hostStatus === 'deleted') totals.deletedHostConvCount += 1;
             p.conversations.push({
               conversationId: c.conversationId,
               conversationTitle: c.conversationTitle || `会话 ${c.conversationId.slice(0, 8)}`,
+              archived: Boolean(c.archived),
+              hostStatus,
+              convArchived,
               annotationCount: aCnt,
               commentCount: cCnt,
               unresolvedCount: uCnt,
@@ -1444,6 +1587,10 @@
             if (params.conversationId && c.conversationId !== params.conversationId) continue;
             const cPid = c.projectId || '__unassigned__';
             if (params.projectId && cPid !== params.projectId) continue;
+            const convArchived = isRecArchived(c);
+            const hostStatus = c.hostStatus || 'active';
+            if (params.archived === 'active' && convArchived) continue;
+            if (params.archived === 'archived' && !convArchived) continue;
             for (const a of c.annotations || []) {
               if (!matches(a, params)) continue;
               hits.push({
@@ -1451,6 +1598,9 @@
                 conversationTitle: c.conversationTitle || `会话 ${c.conversationId.slice(0, 8)}`,
                 projectId: cPid,
                 projectName: c.projectName || (c.projectId ? c.projectId : '未归属项目'),
+                archived: Boolean(c.archived),
+                hostStatus,
+                convArchived,
                 ...a,
               });
             }
@@ -1490,8 +1640,12 @@
     let annotations = [];
     let resolvedEntries = [];
 
-    // Multi-pane split-view state (supports horizontal, vertical, and grid tiling panes simultaneously!)
+    // Multi-pane split-view state (bounded LRU cache prevents long-session browser RAM growth)
+    const MAX_CACHED_CONVS = 32;
+    const MAX_COLLAPSED_GROUPS = 200;
+    const MAX_WATERCOLOR_PATHS = 240;
     const convAnnotationsById = new Map(); // conversationId -> Annotation[]
+    const convMetaById = new Map(); // conversationId -> { archived, hostStatus, convArchived }
     let visiblePanes = []; // [{ convEl, paneEl, conversationId, title, projectId, projectName, resolvedEntries }]
     let allResolvedEntries = []; // Flattened across ALL visible panes
     let activePaneEl = null;
@@ -1513,6 +1667,8 @@
     let activeColorFilter = '';
     let searchQuery = '';
     let drawerSettingsOpen = false;
+    let archiveFoldOpen = false;
+    let hubNavArchiveOpen = false;
     let projectsTree = { projects: [], totals: { annotationCount: 0, commentCount: 0, unresolvedCount: 0, conversationCount: 0 } };
     let scopedHits = [];
     let scopedReqSeq = 0;
@@ -1570,8 +1726,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.0.0',
-      latestVersion: BOOT.version || '2.0.0',
+      currentVersion: BOOT.version || '2.1.0',
+      latestVersion: BOOT.version || '2.1.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -1591,12 +1747,50 @@
       return convAnnotationsById.get(cid) || [];
     }
 
-    function setAnnotationsForConv(cid, list) {
+    function setAnnotationsForConv(cid, list, meta = null) {
       if (!cid) return;
       const arr = Array.isArray(list) ? list : [];
+      // Refresh LRU insertion order
+      if (convAnnotationsById.has(cid)) convAnnotationsById.delete(cid);
       convAnnotationsById.set(cid, arr);
+      if (meta && typeof meta === 'object') {
+        if (convMetaById.has(cid)) convMetaById.delete(cid);
+        convMetaById.set(cid, {
+          archived: Boolean(meta.archived),
+          hostStatus: meta.hostStatus || 'active',
+          convArchived: Boolean(meta.convArchived ?? (meta.archived || meta.hostStatus === 'archived' || meta.hostStatus === 'deleted')),
+        });
+      }
+      // Evict oldest unmounted conversation caches beyond MAX_CACHED_CONVS
+      if (convAnnotationsById.size > MAX_CACHED_CONVS) {
+        const pinned = new Set(visiblePanes.map((p) => p.conversationId));
+        if (currentConvId) pinned.add(currentConvId);
+        for (const oldCid of convAnnotationsById.keys()) {
+          if (convAnnotationsById.size <= MAX_CACHED_CONVS) break;
+          if (!pinned.has(oldCid)) {
+            convAnnotationsById.delete(oldCid);
+            convMetaById.delete(oldCid);
+          }
+        }
+      }
       if (cid === currentConvId) {
         annotations = arr;
+      }
+    }
+
+    function getConvMeta(cid) {
+      return convMetaById.get(cid) || { archived: false, hostStatus: 'active', convArchived: false };
+    }
+
+    function toggleCollapsedGroup(cid) {
+      if (collapsedGroups.has(cid)) {
+        collapsedGroups.delete(cid);
+      } else {
+        if (collapsedGroups.size >= MAX_COLLAPSED_GROUPS) {
+          const oldest = collapsedGroups.values().next().value;
+          if (oldest !== undefined) collapsedGroups.delete(oldest);
+        }
+        collapsedGroups.add(cid);
       }
     }
 
@@ -1788,7 +1982,8 @@
       if (toastTimer) clearTimeout(toastTimer);
       if (toastEl) toastEl.remove();
 
-      const hasUndo = typeof opts.onUndo === 'function';
+      const undoCb = typeof opts.onUndo === 'function' ? opts.onUndo : typeof opts.undo === 'function' ? opts.undo : null;
+      const hasUndo = Boolean(undoCb);
       const box = el('div', { class: 'ag-ann-toast ag-ann-glass', role: 'status' });
       box.appendChild(el('span', null, message));
       if (hasUndo) {
@@ -1800,7 +1995,7 @@
             toastEl.remove();
             toastEl = null;
           }
-          await opts.onUndo();
+          await undoCb();
         });
         box.appendChild(undoBtn);
       } else {
@@ -2105,11 +2300,13 @@
       });
       svg.appendChild(defs);
 
+      let renderedPaths = 0;
       paneWork.forEach((pw, pIdx) => {
         const group = doc.createElementNS(NS, 'g');
         group.setAttribute('clip-path', `url(#ag-wc-clip-${pIdx})`);
 
         for (const item of pw.wcEntries) {
+          if (renderedPaths >= MAX_WATERCOLOR_PATHS) break;
           let rawRects;
           try {
             rawRects = Array.from(item.range.getClientRects?.() || []);
@@ -2202,6 +2399,7 @@
             wash.setAttribute('fill', `url(#ag-wc-g-${col})`);
             wash.setAttribute('filter', 'url(#ag-wc-soft)');
             group.appendChild(wash);
+            renderedPaths += 1;
           });
         }
 
@@ -3559,6 +3757,11 @@
 
     function navigateToConversation(targetConvId, ann) {
       if (!targetConvId) return;
+      const L = tr();
+      if (ann?.hostStatus === 'deleted') {
+        showToast(L.toastConvDeleted);
+        return;
+      }
       const mountedPane = findPaneForConvId(targetConvId);
       if (mountedPane) {
         activatePane(mountedPane);
@@ -3591,7 +3794,109 @@
       }
       pendingJump = null;
       const title = ann?.conversationTitle || `${targetConvId.slice(0, 8)}`;
-      showToast(tr().toastOpenSidebar(title));
+      if (ann?.hostStatus === 'archived' || ann?.convArchived) {
+        showToast(L.toastConvArchived(title));
+      } else {
+        showToast(L.toastOpenSidebar(title));
+      }
+    }
+
+    async function archiveConversationWithUndo(targetCid, nextArchived) {
+      if (!targetCid) return;
+      const L = tr();
+      try {
+        const res = await rpc.call('archiveConversation', { conversationId: targetCid, archived: Boolean(nextArchived) });
+        if (!res?.updated) return;
+        if (res.state) {
+          setAnnotationsForConv(targetCid, res.state.annotations, res);
+        }
+        await refreshOpenViews();
+        showToast(nextArchived ? L.toastArchived : L.toastUnarchived, {
+          onUndo: async () => {
+            const back = await rpc.call('archiveConversation', { conversationId: targetCid, archived: !nextArchived });
+            if (back?.state) setAnnotationsForConv(targetCid, back.state.annotations, back);
+            await refreshOpenViews();
+            showToast(!nextArchived ? L.toastArchived : L.toastUnarchived);
+          },
+        });
+      } catch (err) {
+        showToast(L.toastSaveFail(err?.message || err));
+      }
+    }
+
+    async function deleteConversationWithUndo(targetCid) {
+      if (!targetCid) return;
+      const L = tr();
+      try {
+        const res = await rpc.call('deleteConversation', { conversationId: targetCid });
+        if (!res || !res.deletedCount) return;
+        const backup = res.deleted || [];
+        const meta = res.meta || {};
+        if (isConvMounted(targetCid)) {
+          setAnnotationsForConv(targetCid, [], { archived: false, hostStatus: 'active', convArchived: false });
+          reanchorAll(true);
+          renderFab();
+        } else {
+          convAnnotationsById.delete(targetCid);
+          convMetaById.delete(targetCid);
+        }
+        await refreshOpenViews();
+        showToast(L.toastDeletedConv(res.deletedCount), {
+          onUndo: async () => {
+            const r = await rpc.call('restore', {
+              conversationId: targetCid,
+              conversationTitle: meta.conversationTitle || '',
+              projectId: meta.projectId || '',
+              projectName: meta.projectName || '',
+              archived: meta.archived,
+              hostStatus: meta.hostStatus,
+              annotations: backup,
+            });
+            if (r?.state && isConvMounted(targetCid)) {
+              setAnnotationsForConv(targetCid, r.state.annotations, r.state);
+              reanchorAll(true);
+              renderFab();
+            }
+            await refreshOpenViews();
+            showToast(L.toastRestoredN(backup.length));
+          },
+        });
+      } catch (err) {
+        showToast(L.toastSaveFail(err?.message || err));
+      }
+    }
+
+    async function purgeDeletedWithUndo() {
+      const L = tr();
+      try {
+        const res = await rpc.call('purgeDeletedConversations', {});
+        if (!res || !res.purgedConversations) return;
+        const snaps = res.snapshots || [];
+        for (const s of snaps) {
+          convAnnotationsById.delete(s.conversationId);
+          convMetaById.delete(s.conversationId);
+        }
+        await refreshOpenViews();
+        showToast(L.toastPurgedDeleted(res.purgedConversations, res.purgedAnnotations), {
+          onUndo: async () => {
+            for (const s of snaps) {
+              await rpc.call('restore', {
+                conversationId: s.conversationId,
+                conversationTitle: s.conversationTitle || '',
+                projectId: s.projectId || '',
+                projectName: s.projectName || '',
+                archived: s.archived,
+                hostStatus: 'deleted',
+                annotations: s.annotations || [],
+              });
+            }
+            await refreshOpenViews();
+            showToast(L.toastRestoredN(res.purgedAnnotations));
+          },
+        });
+      } catch (err) {
+        showToast(L.toastSaveFail(err?.message || err));
+      }
     }
 
     function getEffectiveQueryParams() {
@@ -3680,12 +3985,13 @@
       const targetCid = ann.conversationId || currentConvId;
       const isLocal = targetCid === currentConvId;
 
+      const isDeletedHost = ann.hostStatus === 'deleted';
       const quote = el(
         'div',
         {
           class: 'ag-ann-card-quote',
           'data-code': isCode ? '1' : '0',
-          title: isLocal ? L.jumpToText : L.jumpToSource,
+          title: isLocal ? L.jumpToText : isDeletedHost ? L.toastConvDeleted : L.jumpToSource,
         },
         ann.anchor.exact
       );
@@ -3738,7 +4044,7 @@
           jumpToAnnotation(ann, { focusInput: true });
         });
         acts.appendChild(cmtQuick);
-      } else {
+      } else if (!isDeletedHost) {
         const navBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.jumpToSource });
         navBtn.appendChild(svgIcon('external', 13));
         navBtn.addEventListener('click', (ev) => {
@@ -3812,35 +4118,124 @@
       for (const ann of list) {
         const cid = ann.conversationId || currentConvId;
         if (!groups.has(cid)) {
+          const hostStatus = ann.hostStatus || 'active';
+          const convArchived = Boolean(ann.convArchived || ann.archived || hostStatus === 'archived' || hostStatus === 'deleted');
           groups.set(cid, {
             conversationId: cid,
             conversationTitle: ann.conversationTitle || `${cid.slice(0, 8)}`,
             projectName: ann.projectName || L.unassignedProject,
+            hostStatus,
+            convArchived,
             items: [],
           });
         }
         groups.get(cid).items.push(ann);
       }
 
+      const activeGroups = [];
+      const archivedGroups = [];
       for (const grp of groups.values()) {
+        if (grp.convArchived) archivedGroups.push(grp);
+        else activeGroups.push(grp);
+      }
+
+      const appendGroupBlock = (parent, grp) => {
         const collapsed = collapsedGroups.has(grp.conversationId);
         const head = el('div', { class: 'ag-ann-group-head', role: 'button', tabindex: '0' });
-        head.appendChild(
-          el('span', { class: 'ag-ann-group-title', title: `${grp.projectName} / ${grp.conversationTitle}` }, `${collapsed ? '▸' : '▾'} ${grp.conversationTitle}`)
+        const titleBox = el('div', { class: 'ag-ann-group-left' });
+        titleBox.appendChild(
+          el(
+            'span',
+            { class: 'ag-ann-group-title', title: `${grp.projectName} / ${grp.conversationTitle}` },
+            `${collapsed ? '▸' : '▾'} ${grp.conversationTitle}`
+          )
         );
+        if (grp.hostStatus === 'deleted') {
+          titleBox.appendChild(el('span', { class: 'ag-ann-status-pill', 'data-status': 'deleted' }, L.badgeDeleted));
+        } else if (grp.convArchived) {
+          titleBox.appendChild(el('span', { class: 'ag-ann-status-pill', 'data-status': 'archived' }, L.badgeArchived));
+        }
+
+        const rightBox = el('div', { class: 'ag-ann-group-acts' });
         const isCur = grp.conversationId === currentConvId;
-        head.appendChild(el('span', { class: 'ag-ann-group-meta' }, `${isCur ? L.groupNow : ''}${L.groupCount(grp.items.length)}`));
+        rightBox.appendChild(el('span', { class: 'ag-ann-group-meta' }, `${isCur ? L.groupNow : ''}${L.groupCount(grp.items.length)}`));
+
+        if (grp.hostStatus !== 'deleted') {
+          const archBtn = el('button', {
+            type: 'button',
+            class: 'ag-ann-icon-btn ag-ann-grp-btn',
+            title: grp.convArchived ? L.unarchiveConv : L.archiveConv,
+          });
+          archBtn.appendChild(svgIcon(grp.convArchived ? 'unarchive' : 'archive', 13));
+          archBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            archiveConversationWithUndo(grp.conversationId, !grp.convArchived);
+          });
+          rightBox.appendChild(archBtn);
+        }
+
+        const delGrpBtn = el('button', {
+          type: 'button',
+          class: 'ag-ann-icon-btn ag-ann-grp-btn',
+          'data-danger': '1',
+          title: L.deleteConv,
+        });
+        delGrpBtn.appendChild(svgIcon('trash', 13));
+        delGrpBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          deleteConversationWithUndo(grp.conversationId);
+        });
+        rightBox.appendChild(delGrpBtn);
+
+        head.append(titleBox, rightBox);
         head.addEventListener('click', () => {
-          if (collapsedGroups.has(grp.conversationId)) collapsedGroups.delete(grp.conversationId);
-          else collapsedGroups.add(grp.conversationId);
+          toggleCollapsedGroup(grp.conversationId);
           onToggleGroup?.();
         });
-        container.appendChild(head);
+        parent.appendChild(head);
         if (!collapsed) {
           for (const ann of grp.items) {
-            container.appendChild(buildAnnotationCard(ann, { isCrossConv: grp.conversationId !== currentConvId }));
+            parent.appendChild(buildAnnotationCard(ann, { isCrossConv: grp.conversationId !== currentConvId }));
           }
         }
+      };
+
+      for (const grp of activeGroups) appendGroupBlock(container, grp);
+
+      if (archivedGroups.length > 0) {
+        const totalArchAnns = archivedGroups.reduce((s, g) => s + g.items.length, 0);
+        const deletedHostGroups = archivedGroups.filter((g) => g.hostStatus === 'deleted');
+        const effectiveOpen = archiveFoldOpen || Boolean(searchQuery.trim());
+        const fold = el('div', { class: 'ag-ann-archive-fold', 'data-open': effectiveOpen ? '1' : '0' });
+        const foldHead = el('button', { type: 'button', class: 'ag-ann-archive-head' });
+        const fLeft = el('span', { class: 'ag-ann-archive-title' });
+        fLeft.append(svgIcon('archive', 13), el('span', null, `${effectiveOpen ? '▾' : '▸'} ${L.archiveDrawerTitle(archivedGroups.length, totalArchAnns)}`));
+        foldHead.appendChild(fLeft);
+        foldHead.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          archiveFoldOpen = !effectiveOpen;
+          onToggleGroup?.();
+        });
+        fold.appendChild(foldHead);
+
+        if (effectiveOpen) {
+          const foldBody = el('div', { class: 'ag-ann-archive-body' });
+          if (deletedHostGroups.length > 0) {
+            const purgeBtn = el(
+              'button',
+              { type: 'button', class: 'ag-ann-btn ag-ann-purge-btn', title: L.clearDeletedTitle },
+              L.clearDeletedBtn(deletedHostGroups.length)
+            );
+            purgeBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              purgeDeletedWithUndo();
+            });
+            foldBody.appendChild(purgeBtn);
+          }
+          for (const grp of archivedGroups) appendGroupBlock(foldBody, grp);
+          fold.appendChild(foldBody);
+        }
+        container.appendChild(fold);
       }
     }
 
@@ -3963,13 +4358,21 @@
       });
 
       const subRight = el('div', { class: 'ag-ann-subbar-right' });
+      const archiveCurBtn = el('button', { type: 'button', class: 'ag-ann-subbar-btn', title: L.archiveCurTitle }, L.archiveCurBtn);
+      archiveCurBtn.style.display = 'none';
+      archiveCurBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (!currentConvId) return;
+        const meta = getConvMeta(currentConvId);
+        archiveConversationWithUndo(currentConvId, !meta.convArchived);
+      });
       const clearBtn = el('button', { type: 'button', class: 'ag-ann-clear-btn', title: L.clearDoneTitle }, '');
       clearBtn.style.display = 'none';
       clearBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         clearResolvedWithUndo();
       });
-      subRight.appendChild(clearBtn);
+      subRight.append(archiveCurBtn, clearBtn);
       subbar.append(penPill, subRight);
 
       const tabs = el('div', { class: 'ag-ann-tabs', role: 'tablist' });
@@ -4172,7 +4575,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.0.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.1.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -4212,7 +4615,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.0.0';
+              const ver = res.currentVersion || BOOT.version || '2.1.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -4251,6 +4654,7 @@
         penPill,
         penDot,
         penLabel,
+        archiveCurBtn,
         clearBtn,
         kindBtns,
         colorChips,
@@ -4336,7 +4740,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.0.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.1.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -4459,6 +4863,15 @@
       s.penLabel.textContent = settings.autoHighlight
         ? L.subbarInstant(brushLabel(settings.defaultStyle))
         : L.subbarClick(brushLabel(settings.defaultStyle));
+      const curMeta = getConvMeta(currentConvId);
+      if (isConvScope && annotations.length > 0) {
+        s.archiveCurBtn.textContent = curMeta.convArchived ? L.unarchiveCurBtn : L.archiveCurBtn;
+        s.archiveCurBtn.title = curMeta.convArchived ? L.unarchiveCurTitle : L.archiveCurTitle;
+        s.archiveCurBtn.setAttribute('data-active', curMeta.convArchived ? '1' : '0');
+        s.archiveCurBtn.style.display = 'inline-flex';
+      } else {
+        s.archiveCurBtn.style.display = 'none';
+      }
       s.clearBtn.title = L.clearDoneTitle;
       if (isConvScope && resolvedCount > 0) {
         s.clearBtn.textContent = L.clearDoneBtn(resolvedCount);
@@ -4674,15 +5087,25 @@
       }
 
       if (projectsTree.projects.length > 0) {
-        s.nav.appendChild(el('div', { class: 'ag-ann-nav-section' }, L.hubProjectsSec));
+        const archivedNavItems = [];
+        let hasActiveProjectSection = false;
         for (const p of projectsTree.projects) {
+          const activeConvs = (p.conversations || []).filter((c) => !c.convArchived);
+          const archConvs = (p.conversations || []).filter((c) => c.convArchived);
+          for (const ac of archConvs) archivedNavItems.push({ ...ac, projectId: p.projectId, projectName: p.projectName });
+          if (activeConvs.length === 0) continue;
+
+          if (!hasActiveProjectSection) {
+            s.nav.appendChild(el('div', { class: 'ag-ann-nav-section' }, L.hubProjectsSec));
+            hasActiveProjectSection = true;
+          }
           const projActive = activeScope !== 'conv' && selectedProjectId === p.projectId && !selectedConversationId;
           const pBtn = el('button', { type: 'button', class: 'ag-ann-nav-item', 'data-active': projActive ? '1' : '0' });
           const pLbl = el('span', { class: 'ag-ann-nav-label', title: p.projectName });
           pLbl.appendChild(svgIcon('folder', 13));
           pLbl.appendChild(el('span', null, p.projectName));
           pBtn.appendChild(pLbl);
-          pBtn.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(p.annotationCount)));
+          pBtn.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(p.activeAnnotationCount ?? p.annotationCount)));
           pBtn.addEventListener('click', async () => {
             activeScope = 'all';
             selectedProjectId = p.projectId;
@@ -4692,7 +5115,7 @@
           });
           s.nav.appendChild(pBtn);
 
-          for (const c of p.conversations) {
+          for (const c of activeConvs) {
             const cActive = selectedConversationId === c.conversationId && activeScope !== 'conv';
             const cBtn = el('button', {
               type: 'button',
@@ -4713,6 +5136,48 @@
               updateWideHub();
             });
             s.nav.appendChild(cBtn);
+          }
+        }
+
+        if (archivedNavItems.length > 0) {
+          const archSelected = archivedNavItems.some((c) => c.conversationId === selectedConversationId);
+          const openArchNav = hubNavArchiveOpen || archSelected;
+          const toggleArch = el('button', { type: 'button', class: 'ag-ann-nav-item ag-ann-nav-arch-toggle' });
+          const tLbl = el('span', { class: 'ag-ann-nav-label' });
+          tLbl.append(svgIcon('archive', 13), el('span', null, `${openArchNav ? '▾' : '▸'} ${L.archiveNavTitle(archivedNavItems.length)}`));
+          toggleArch.appendChild(tLbl);
+          toggleArch.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(archivedNavItems.reduce((sum, x) => sum + x.annotationCount, 0))));
+          toggleArch.addEventListener('click', () => {
+            hubNavArchiveOpen = !openArchNav;
+            updateWideHub();
+          });
+          s.nav.appendChild(toggleArch);
+
+          if (openArchNav) {
+            for (const c of archivedNavItems) {
+              const cActive = selectedConversationId === c.conversationId && activeScope !== 'conv';
+              const cBtn = el('button', {
+                type: 'button',
+                class: 'ag-ann-nav-item',
+                'data-sub': '1',
+                'data-active': cActive ? '1' : '0',
+              });
+              const cLbl = el('span', { class: 'ag-ann-nav-label', title: `${c.projectName} / ${c.conversationTitle}` });
+              if (c.hostStatus === 'deleted') {
+                cLbl.appendChild(el('span', { class: 'ag-ann-status-pill', 'data-status': 'deleted' }, L.badgeDeleted));
+              }
+              cLbl.appendChild(el('span', null, c.conversationTitle));
+              cBtn.appendChild(cLbl);
+              cBtn.appendChild(el('span', { class: 'ag-ann-nav-badge' }, String(c.annotationCount)));
+              cBtn.addEventListener('click', async () => {
+                activeScope = 'all';
+                selectedProjectId = c.projectId;
+                selectedConversationId = c.conversationId;
+                await loadScopedData();
+                updateWideHub();
+              });
+              s.nav.appendChild(cBtn);
+            }
           }
         }
       }
@@ -5000,7 +5465,7 @@
               const res = await rpc.call('list', { conversationId: cid });
               if (destroyed || reqId !== syncSeq) return;
               const list = Array.isArray(res?.annotations) ? res.annotations : [];
-              convAnnotationsById.set(cid, list);
+              setAnnotationsForConv(cid, list, res);
               const pInfo = visiblePanes.find((p) => p.conversationId === cid);
               if (list.length > 0 && pInfo?.projectId && !res?.projectId) {
                 rpc
@@ -5393,7 +5858,7 @@
       if (destroyed) return;
       if (convId && state) {
         const list = Array.isArray(state.annotations) ? state.annotations : [];
-        setAnnotationsForConv(convId, list);
+        setAnnotationsForConv(convId, list, state);
         if (isConvMounted(convId)) {
           reanchorAll(true);
           renderFab();
@@ -5429,9 +5894,21 @@
       if (convPollTimer) clearInterval(convPollTimer);
       if (reanchorTimer) clearTimeout(reanchorTimer);
       if (selectionTimer) clearTimeout(selectionTimer);
+      if (hoverTimer) clearTimeout(hoverTimer);
+      if (hoverMoveTimer) clearTimeout(hoverMoveTimer);
+      if (hoverLeaveTimer) clearTimeout(hoverLeaveTimer);
+      if (quickDelAutoTimer) clearTimeout(quickDelAutoTimer);
       if (flashTimer) clearTimeout(flashTimer);
       if (toastTimer) clearTimeout(toastTimer);
       if (rafOverlayId) win.cancelAnimationFrame?.(rafOverlayId);
+      rpc.dispose?.();
+      convAnnotationsById.clear();
+      convMetaById.clear();
+      collapsedGroups.clear();
+      pendingMirrorKeys.clear();
+      visiblePanes = [];
+      resolvedEntries = [];
+      allResolvedEntries = [];
       while (cleanups.length) {
         try {
           cleanups.pop()();
@@ -5445,7 +5922,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.0.0',
+      version: BOOT.version || '2.1.0',
       destroy,
       syncConversation,
       reanchorAll,
@@ -5460,12 +5937,14 @@
         projectName: currentProjectName,
         visiblePaneCount: visiblePanes.length,
         visibleConversationIds: visiblePanes.map((p) => p.conversationId),
+        cachedConvCount: convAnnotationsById.size,
         count: annotations.length,
         resolvedCount: resolvedEntries.length,
         allResolvedCount: allResolvedEntries.length,
         reanchorRuns,
         drawerOpen,
         drawerSettingsOpen,
+        archiveFoldOpen,
         hubOpen,
         activeScope,
         activeKind,

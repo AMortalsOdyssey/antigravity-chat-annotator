@@ -283,13 +283,59 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     padding: 6px 10px;
     border-radius: 8px;
     background: var(--bg-sub);
     font-size: 12px;
     font-weight: 600;
   }
+  .group-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  .group-left > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .group-meta { font-size: 11px; font-weight: 400; color: var(--text-muted); }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    flex-shrink: 0;
+    background: var(--amber-soft);
+    color: var(--amber);
+  }
+  .status-pill[data-status="deleted"] { background: var(--coral-soft); color: var(--coral); }
+  .archive-fold {
+    margin-top: 6px;
+    border-radius: 10px;
+    border: 1px dashed var(--border);
+    background: var(--bg-sub);
+    overflow: hidden;
+  }
+  .archive-fold-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+  .archive-fold-head:hover { background: var(--bg-hover); color: var(--text); }
+  .archive-fold-body {
+    padding: 8px 10px 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
   .card {
     border-radius: 11px;
     border: 1px solid var(--border);
@@ -399,9 +445,9 @@
     .filters { padding: 8px 12px; gap: 6px; }
     .filters .search { flex: 1 1 100%; min-width: 0; }
     .stream { padding: 10px 12px 18px; }
-    .group-head { gap: 8px; }
-    .group-head > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .group-meta { flex-shrink: 0; }
+    .group-head { gap: 6px; flex-wrap: wrap; }
+    .group-left { min-width: 0; flex: 1 1 180px; }
+    .group-right { flex-wrap: wrap; }
   }
 </style>
 </head>
@@ -586,6 +632,18 @@ const HUB_I18N = {
     ctxQuote: '原文：',
     ctxComments: '评论：',
     ctxGroup: (n) => '对话标记 (' + n + ')',
+    archiveNav: (n) => '已归档 (' + n + ')',
+    archiveFold: (c, n) => '已归档 · ' + c + ' 个会话 · ' + n + ' 条',
+    badgeArchived: '已归档',
+    badgeDeleted: '原会话已删',
+    archiveBtn: '归档',
+    restoreBtn: '还原',
+    delConvBtn: '删整组',
+    purgeDeleted: (n) => '清空已删残留 (' + n + ')',
+    toastArchived: '已收拢至「已归档」',
+    toastRestoredConv: '已还原该会话',
+    toastDeletedConv: (n) => '已删除该会话全部 ' + n + ' 条标记',
+    toastPurged: (c, n) => '已清空 ' + c + ' 个已删会话的 ' + n + ' 条残留',
   },
   en: {
     colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue' },
@@ -622,6 +680,18 @@ const HUB_I18N = {
     ctxQuote: 'Quote: ',
     ctxComments: 'Notes:',
     ctxGroup: (n) => 'Annotations (' + n + ')',
+    archiveNav: (n) => 'Archived (' + n + ')',
+    archiveFold: (c, n) => 'Archived · ' + c + (c === 1 ? ' chat' : ' chats') + ' · ' + n,
+    badgeArchived: 'Archived',
+    badgeDeleted: 'Deleted',
+    archiveBtn: 'Archive',
+    restoreBtn: 'Restore',
+    delConvBtn: 'Delete chat',
+    purgeDeleted: (n) => 'Clear deleted (' + n + ')',
+    toastArchived: 'Moved chat to Archived',
+    toastRestoredConv: 'Restored chat',
+    toastDeletedConv: (n) => 'Deleted all ' + n + ' annotations in chat',
+    toastPurged: (c, n) => 'Cleared ' + n + ' notes across ' + c + ' deleted chats',
   },
 };
 
@@ -643,6 +713,8 @@ const state = {
   color: '',
   query: '',
   replyingId: '',
+  archiveNavOpen: false,
+  archiveFoldOpen: false,
   canUpdateContext: false,
   connected: false,
 };
@@ -727,7 +799,7 @@ async function copyText(text) {
   }
 }
 
-const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.0.0' }, {});
+const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.1.0' }, {});
 
 function applySnapshot(data) {
   if (!data || typeof data !== 'object') return;
@@ -776,12 +848,23 @@ function renderNav() {
   nav.appendChild(allBtn);
 
   if (state.projects.length > 0) {
-    const sec = document.createElement('div');
-    sec.className = 'nav-sec';
-    sec.textContent = t.projectsSec;
-    nav.appendChild(sec);
+    const archivedConvs = [];
+    let addedSec = false;
 
     for (const p of state.projects) {
+      const activeList = (p.conversations || []).filter((c) => !c.convArchived);
+      const archList = (p.conversations || []).filter((c) => c.convArchived);
+      for (const ac of archList) archivedConvs.push({ ...ac, projectId: p.projectId, projectName: p.projectName });
+      if (activeList.length === 0) continue;
+
+      if (!addedSec) {
+        const sec = document.createElement('div');
+        sec.className = 'nav-sec';
+        sec.textContent = t.projectsSec;
+        nav.appendChild(sec);
+        addedSec = true;
+      }
+
       const pBtn = document.createElement('button');
       pBtn.type = 'button';
       pBtn.className = 'nav-item';
@@ -792,12 +875,12 @@ function renderNav() {
       pLbl.title = p.projectName;
       const pCnt = document.createElement('span');
       pCnt.className = 'badge';
-      pCnt.textContent = String(p.annotationCount);
+      pCnt.textContent = String(p.activeAnnotationCount ?? p.annotationCount);
       pBtn.append(pLbl, pCnt);
       pBtn.onclick = () => { state.projectId = p.projectId; state.conversationId = ''; fetchFiltered(); };
       nav.appendChild(pBtn);
 
-      for (const c of p.conversations || []) {
+      for (const c of activeList) {
         const cBtn = document.createElement('button');
         cBtn.type = 'button';
         cBtn.className = 'nav-item';
@@ -813,6 +896,42 @@ function renderNav() {
         cBtn.append(cLbl, cCnt);
         cBtn.onclick = () => { state.projectId = p.projectId; state.conversationId = c.conversationId; fetchFiltered(); };
         nav.appendChild(cBtn);
+      }
+    }
+
+    if (archivedConvs.length > 0) {
+      const openNavArch = state.archiveNavOpen || archivedConvs.some((c) => c.conversationId === state.conversationId);
+      const archToggle = document.createElement('button');
+      archToggle.type = 'button';
+      archToggle.className = 'nav-item';
+      const aLbl = document.createElement('span');
+      aLbl.className = 'nav-lbl';
+      aLbl.textContent = (openNavArch ? '▾ ' : '▸ ') + t.archiveNav(archivedConvs.length);
+      const aCnt = document.createElement('span');
+      aCnt.className = 'badge';
+      aCnt.textContent = String(archivedConvs.reduce((s, x) => s + (x.annotationCount || 0), 0));
+      archToggle.append(aLbl, aCnt);
+      archToggle.onclick = () => { state.archiveNavOpen = !openNavArch; renderNav(); };
+      nav.appendChild(archToggle);
+
+      if (openNavArch) {
+        for (const c of archivedConvs) {
+          const cBtn = document.createElement('button');
+          cBtn.type = 'button';
+          cBtn.className = 'nav-item';
+          cBtn.dataset.sub = '1';
+          cBtn.dataset.active = state.conversationId === c.conversationId ? '1' : '0';
+          const cLbl = document.createElement('span');
+          cLbl.className = 'nav-lbl';
+          cLbl.textContent = (c.hostStatus === 'deleted' ? '[' + t.badgeDeleted + '] ' : '') + c.conversationTitle;
+          cLbl.title = c.projectName + ' / ' + c.conversationTitle;
+          const cCnt = document.createElement('span');
+          cCnt.className = 'badge';
+          cCnt.textContent = String(c.annotationCount);
+          cBtn.append(cLbl, cCnt);
+          cBtn.onclick = () => { state.projectId = c.projectId; state.conversationId = c.conversationId; fetchFiltered(); };
+          nav.appendChild(cBtn);
+        }
       }
     }
   }
@@ -842,26 +961,107 @@ function renderStream() {
   const groups = new Map();
   for (const h of state.hits) {
     if (!groups.has(h.conversationId)) {
+      const hostStatus = h.hostStatus || 'active';
       groups.set(h.conversationId, {
         conversationId: h.conversationId,
         conversationTitle: h.conversationTitle,
         projectName: h.projectName,
+        hostStatus,
+        convArchived: Boolean(h.convArchived || h.archived || hostStatus === 'archived' || hostStatus === 'deleted'),
         items: [],
       });
     }
     groups.get(h.conversationId).items.push(h);
   }
 
+  const activeGroups = [];
+  const archivedGroups = [];
   for (const grp of groups.values()) {
+    if (grp.convArchived && !state.conversationId) archivedGroups.push(grp);
+    else activeGroups.push(grp);
+  }
+
+  const renderGroup = (targetPane, grp) => {
     const gh = document.createElement('div');
     gh.className = 'group-head';
+    const gl = document.createElement('div');
+    gl.className = 'group-left';
     const gt = document.createElement('span');
     gt.textContent = grp.conversationTitle;
+    gl.appendChild(gt);
+    if (grp.hostStatus === 'deleted') {
+      const sp = document.createElement('span');
+      sp.className = 'status-pill';
+      sp.dataset.status = 'deleted';
+      sp.textContent = txt.badgeDeleted;
+      gl.appendChild(sp);
+    } else if (grp.convArchived) {
+      const sp = document.createElement('span');
+      sp.className = 'status-pill';
+      sp.dataset.status = 'archived';
+      sp.textContent = txt.badgeArchived;
+      gl.appendChild(sp);
+    }
+
+    const gr = document.createElement('div');
+    gr.className = 'group-right';
     const gm = document.createElement('span');
     gm.className = 'group-meta';
     gm.textContent = txt.groupMeta(grp.projectName, grp.items.length);
-    gh.append(gt, gm);
-    pane.appendChild(gh);
+    gr.appendChild(gm);
+
+    if (grp.hostStatus !== 'deleted') {
+      const archBtn = document.createElement('button');
+      archBtn.type = 'button';
+      archBtn.className = 'mini-btn';
+      archBtn.textContent = grp.convArchived ? txt.restoreBtn : txt.archiveBtn;
+      archBtn.onclick = async () => {
+        await app.callServerTool({
+          name: 'annotator_app_mutate',
+          arguments: { action: 'archiveConversation', conversationId: grp.conversationId, archived: !grp.convArchived },
+        });
+        await fetchFiltered();
+        showToast(!grp.convArchived ? tDict().toastArchived : tDict().toastRestoredConv);
+      };
+      gr.appendChild(archBtn);
+    }
+
+    const delGrp = document.createElement('button');
+    delGrp.type = 'button';
+    delGrp.className = 'mini-btn';
+    delGrp.dataset.danger = '1';
+    delGrp.textContent = txt.delConvBtn;
+    delGrp.onclick = async () => {
+      const res = await app.callServerTool({
+        name: 'annotator_app_mutate',
+        arguments: { action: 'deleteConversation', conversationId: grp.conversationId },
+      });
+      const sc = res?.structuredContent || {};
+      await fetchFiltered();
+      if (sc.deletedCount > 0) {
+        showToast(tDict().toastDeletedConv(sc.deletedCount), async () => {
+          await app.callServerTool({
+            name: 'annotator_app_mutate',
+            arguments: {
+              action: 'restore',
+              conversationId: grp.conversationId,
+              conversationTitle: sc.meta?.conversationTitle || grp.conversationTitle,
+              projectId: sc.meta?.projectId || '',
+              projectName: sc.meta?.projectName || grp.projectName,
+              archived: sc.meta?.archived,
+              hostStatus: sc.meta?.hostStatus,
+              annotations: sc.deleted || [],
+            },
+          });
+          await fetchFiltered();
+          showToast(tDict().toastRestored);
+        });
+      }
+    };
+    gr.appendChild(delGrp);
+
+    gh.append(gl, gr);
+    targetPane.appendChild(gh);
 
     for (const ann of grp.items) {
       const card = document.createElement('article');
@@ -991,8 +1191,51 @@ function renderStream() {
       ops.append(cmtBtn, cpBtn, resBtn, delBtn);
       foot.append(meta, ops);
       card.appendChild(foot);
-      pane.appendChild(card);
+      targetPane.appendChild(card);
     }
+  };
+
+  for (const grp of activeGroups) renderGroup(pane, grp);
+
+  if (archivedGroups.length > 0) {
+    const totalArch = archivedGroups.reduce((s, g) => s + g.items.length, 0);
+    const deletedCount = archivedGroups.filter((g) => g.hostStatus === 'deleted').length;
+    const isOpen = state.archiveFoldOpen || Boolean(state.query.trim());
+    const fold = document.createElement('div');
+    fold.className = 'archive-fold';
+    const fh = document.createElement('button');
+    fh.type = 'button';
+    fh.className = 'archive-fold-head';
+    fh.textContent = (isOpen ? '▾ ' : '▸ ') + txt.archiveFold(archivedGroups.length, totalArch);
+    fh.onclick = () => { state.archiveFoldOpen = !isOpen; renderStream(); };
+    fold.appendChild(fh);
+
+    if (isOpen) {
+      const fb = document.createElement('div');
+      fb.className = 'archive-fold-body';
+      if (deletedCount > 0) {
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = 'mini-btn';
+        pBtn.dataset.danger = '1';
+        pBtn.textContent = txt.purgeDeleted(deletedCount);
+        pBtn.onclick = async () => {
+          const res = await app.callServerTool({
+            name: 'annotator_app_mutate',
+            arguments: { action: 'purgeDeletedConversations' },
+          });
+          const sc = res?.structuredContent || {};
+          await fetchFiltered();
+          if (sc.purgedConversations > 0) {
+            showToast(tDict().toastPurged(sc.purgedConversations, sc.purgedAnnotations));
+          }
+        };
+        fb.appendChild(pBtn);
+      }
+      for (const grp of archivedGroups) renderGroup(fb, grp);
+      fold.appendChild(fb);
+    }
+    pane.appendChild(fold);
   }
 }
 

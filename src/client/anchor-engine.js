@@ -4,6 +4,8 @@
   'use strict';
 
   const CONTEXT_LEN = 48;
+  const MAX_INDEX_CHARS = 1_500_000;
+  const MAX_CANDIDATES = 64;
   const IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION']);
   const IGNORED_IDS = new Set(['ag-chat-annotator-portal', 'ag-chat-annotator-paint-layer', 'ag-prism-overlay-portal']);
 
@@ -81,19 +83,23 @@
     const parts = [];
     let cursor = 0;
     for (let i = 0; i < textNodes.length; i++) {
+      if (cursor >= MAX_INDEX_CHARS) break;
       const node = textNodes[i];
       const text = String(node.nodeValue || '');
       if (!text) continue;
+      const remaining = MAX_INDEX_CHARS - cursor;
+      const slice = text.length > remaining ? text.slice(0, remaining) : text;
       const start = cursor;
-      cursor += text.length;
-      segments.push({ node, start, end: cursor, text });
-      parts.push(text);
+      cursor += slice.length;
+      segments.push({ node, start, end: cursor, text: slice });
+      parts.push(slice);
     }
     return {
       rootEl,
       segments,
       fullText: parts.join(''),
       nodeMap: new Map(segments.map((s) => [s.node, s])),
+      _normCache: null,
     };
   }
 
@@ -297,11 +303,11 @@
     return { norm, normToRaw };
   }
 
-  function findCandidateSpans(fullText, exact) {
+  function findCandidateSpans(fullText, exact, indexObj = null) {
     const spans = [];
     if (!exact) return spans;
     let from = 0;
-    while (from <= fullText.length - exact.length) {
+    while (from <= fullText.length - exact.length && spans.length < MAX_CANDIDATES) {
       const idx = fullText.indexOf(exact, from);
       if (idx < 0) break;
       spans.push({ start: idx, end: idx + exact.length });
@@ -309,12 +315,15 @@
     }
     if (spans.length > 0) return spans;
 
-    // Fallback: whitespace-collapsed matching (resilient to minor Markdown re-render spacing changes).
+    // Fallback: whitespace-collapsed matching (lazily cached ONCE per text index to avoid O(A*N) blowups!)
     const normExact = exact.replace(/\u200B/g, '').replace(/\s+/g, ' ').trim();
     if (!normExact) return spans;
-    const { norm, normToRaw } = buildNormalizedStream(fullText);
+    const normStream = indexObj
+      ? indexObj._normCache || (indexObj._normCache = buildNormalizedStream(fullText))
+      : buildNormalizedStream(fullText);
+    const { norm, normToRaw } = normStream;
     let nFrom = 0;
-    while (nFrom <= norm.length - normExact.length) {
+    while (nFrom <= norm.length - normExact.length && spans.length < MAX_CANDIDATES) {
       const idx = norm.indexOf(normExact, nFrom);
       if (idx < 0) break;
       const rawStart = normToRaw[idx];
@@ -328,7 +337,7 @@
 
   function resolveAnchorToSpan(anchor, index) {
     if (!anchor || !anchor.exact || !index || !index.fullText) return null;
-    const candidates = findCandidateSpans(index.fullText, anchor.exact);
+    const candidates = findCandidateSpans(index.fullText, anchor.exact, index);
     if (candidates.length === 0) return null;
     if (candidates.length === 1) return candidates[0];
 

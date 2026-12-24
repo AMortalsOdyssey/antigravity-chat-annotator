@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInjector } from '../../src/injector.mjs';
+import { createHostConversationClient } from '../../src/host-conversations.mjs';
 import { resolveDataDir } from '../../src/store.mjs';
 import { createUpdateService, CHECK_TTL_MS } from '../../src/updater.mjs';
 
@@ -102,9 +103,25 @@ if (!acquirePidLock()) {
 
 function boot() {
   const updater = createUpdateService({ dataDir: DATA_DIR, log });
-  const injector = createInjector({ dataDir: DATA_DIR, updater, log });
+  const hostConversations = createHostConversationClient({ log });
+  const injector = createInjector({ dataDir: DATA_DIR, updater, hostConversations, log });
   injector.start(3500);
-  log(`[chat-annotator] daemon started (pid=${process.pid}, store=${injector.store.rootDir})`);
+  log(`[chat-annotator] daemon started (pid=${process.pid}, store=${injector.store.rootDir}, hostSync=${hostConversations.isConfigured()})`);
+
+  // Background fail-safe sync of archived/deleted host conversations + updated titles
+  const runHostStatusSync = async () => {
+    try {
+      if (!hostConversations.isConfigured()) return;
+      const res = await hostConversations.syncIntoStore(injector.store, { force: true });
+      if (res?.updatedCount > 0) {
+        log(`[chat-annotator] synced ${res.updatedCount} conversation lifecycle status updates from host`);
+      }
+    } catch {}
+  };
+  const initialHostSyncTimer = setTimeout(runHostStatusSync, 4_000);
+  initialHostSyncTimer.unref?.();
+  const periodicHostSyncTimer = setInterval(runHostStatusSync, 5 * 60 * 1000);
+  periodicHostSyncTimer.unref?.();
 
   // Background update check respecting user updateMode ('off' | 'notify' | 'auto')
   const runBackgroundUpdateCheck = async () => {
@@ -128,6 +145,8 @@ function boot() {
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearTimeout(initialHostSyncTimer);
+    clearInterval(periodicHostSyncTimer);
     clearTimeout(initialUpdTimer);
     clearInterval(periodicUpdTimer);
     log(`[chat-annotator] shutting down on ${signal}`);
