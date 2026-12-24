@@ -1,7 +1,7 @@
-// Cross-platform Always-On-Top Desktop Pin Manager for Chat Annotator (zero external dependencies).
-// - macOS: native frameless NSPanel (NSFloatingWindowLevel + CanJoinAllSpaces) + WKWebView via built-in osascript JXA.
-// - Windows: native frameless WPF Topmost Window with hardware BlurEffect + sharp RectangleGeometry focus cutout via built-in PowerShell.
-// - Fallback (Linux / headless): signals client to render in-page draggable Spotlight Pin card.
+// Cross-platform Always-On-Top Vector Desktop Pin Manager for Chat Annotator (zero external dependencies).
+// - Pure Vector Semantic Block Rendering: ZERO Page.captureScreenshot flash, ZERO half-sliced letters,
+//   razor-sharp vector zoom at any magnification (60%-240%), clean Focus-Blur <-> Clear-Original toggle,
+//   hover-only top-right toolbar, right-click Copy Image only (no Reload), and Retina PNG clipboard copy.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,16 +13,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const MAX_PINNED_WINDOWS = 8;
-export const MAX_PIN_PNG_BYTES = 4 * 1024 * 1024;
 const MACOS_JXA_PATH = path.join(__dirname, 'native', 'pin-macos.jxa');
 const WINDOWS_PS1_PATH = path.join(__dirname, 'native', 'pin-windows.ps1');
 
 const PIN_PALETTE = Object.freeze({
-  amber: { lightFill: 'rgba(245, 178, 38, 0.14)', darkFill: 'rgba(246, 194, 72, 0.16)', stroke: '#d98a16', darkStroke: '#f3b23a' },
-  sage: { lightFill: 'rgba(34, 171, 118, 0.14)', darkFill: 'rgba(66, 208, 152, 0.16)', stroke: '#1a9464', darkStroke: '#38c993' },
-  cobalt: { lightFill: 'rgba(56, 130, 246, 0.14)', darkFill: 'rgba(104, 168, 255, 0.16)', stroke: '#2b6ee0', darkStroke: '#62a3ff' },
-  coral: { lightFill: 'rgba(232, 74, 102, 0.14)', darkFill: 'rgba(248, 118, 144, 0.16)', stroke: '#d43f5a', darkStroke: '#f56c85' },
+  amber: { lightFill: 'rgba(245, 178, 38, 0.20)', darkFill: 'rgba(246, 194, 72, 0.22)', stroke: '#d98a16', darkStroke: '#f3b23a' },
+  sage: { lightFill: 'rgba(34, 171, 118, 0.18)', darkFill: 'rgba(66, 208, 152, 0.20)', stroke: '#1a9464', darkStroke: '#38c993' },
+  cobalt: { lightFill: 'rgba(56, 130, 246, 0.17)', darkFill: 'rgba(104, 168, 255, 0.20)', stroke: '#2b6ee0', darkStroke: '#62a3ff' },
+  coral: { lightFill: 'rgba(232, 74, 102, 0.17)', darkFill: 'rgba(248, 118, 144, 0.20)', stroke: '#d43f5a', darkStroke: '#f56c85' },
 });
+
+const VALID_TAGS = new Set(['p', 'li', 'h', 'pre', 'quote']);
 
 function escapeHtml(str) {
   return String(str || '')
@@ -38,29 +39,58 @@ function clampNum(v, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function normalizeBlocks(rawBlocks, fallbackText) {
+  const out = [];
+  let totalChars = 0;
+  const MAX_TOTAL_CHARS = 2400;
+
+  if (Array.isArray(rawBlocks) && rawBlocks.length > 0) {
+    for (const blk of rawBlocks.slice(0, 8)) {
+      if (!blk || !Array.isArray(blk.runs) || blk.runs.length === 0) continue;
+      const tag = VALID_TAGS.has(blk.tag) ? blk.tag : 'p';
+      const codeLang = typeof blk.codeLang === 'string' ? blk.codeLang.replace(/[^a-z0-9_+#.-]/gi, '').slice(0, 24) : '';
+      const runs = [];
+      for (const r of blk.runs.slice(0, 120)) {
+        if (!r || typeof r.text !== 'string' || !r.text) continue;
+        const remaining = MAX_TOTAL_CHARS - totalChars;
+        if (remaining <= 0) break;
+        const text = r.text.length > remaining ? `${r.text.slice(0, remaining)}…` : r.text;
+        totalChars += text.length;
+        runs.push({
+          text,
+          hit: Boolean(r.hit),
+          ...(r.bold ? { bold: true } : {}),
+          ...(r.code ? { code: true } : {}),
+          ...(r.italic ? { italic: true } : {}),
+        });
+      }
+      if (runs.length > 0) {
+        out.push({ tag, ...(codeLang ? { codeLang } : {}), runs });
+      }
+      if (totalChars >= MAX_TOTAL_CHARS) break;
+    }
+  }
+
+  if (out.length === 0) {
+    const clean = String(fallbackText || '').trim().slice(0, MAX_TOTAL_CHARS);
+    if (clean) {
+      out.push({ tag: 'p', runs: [{ text: clean, hit: true }] });
+    }
+  }
+  return out;
+}
+
 export function normalizePinPayload(raw = {}) {
-  const width = Math.round(clampNum(raw.width, 220, 680, 420));
-  const height = Math.round(clampNum(raw.height, 72, 460, 160));
+  const width = Math.round(clampNum(raw.width, 300, 640, 480));
+  const height = Math.round(clampNum(raw.height, 84, 620, 160));
   const color = PIN_PALETTE[raw.color] ? raw.color : 'amber';
   const theme = raw.theme === 'dark' ? 'dark' : 'light';
   const lang = raw.lang === 'en' ? 'en' : 'zh';
   const text = String(raw.text || '').slice(0, 4000);
   const comment = String(raw.comment || '').trim().slice(0, 800);
   const conversationTitle = String(raw.conversationTitle || '').trim().slice(0, 120);
-  const pngBase64 = typeof raw.pngBase64 === 'string' && raw.pngBase64.length <= MAX_PIN_PNG_BYTES * 1.4 ? raw.pngBase64 : '';
-
-  const focusRects = Array.isArray(raw.focusRects)
-    ? raw.focusRects
-        .slice(0, 48)
-        .map((r) => {
-          const x = clampNum(r?.x, 0, width, 0);
-          const y = clampNum(r?.y, 0, height, 0);
-          const w = clampNum(r?.width, 2, width, 0);
-          const h = clampNum(r?.height, 4, height, 0);
-          return w >= 2 && h >= 4 ? { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, width: Math.round(w * 10) / 10, height: Math.round(h * 10) / 10 } : null;
-        })
-        .filter(Boolean)
-    : [];
+  const blocks = normalizeBlocks(raw.blocks, text);
+  const hasContext = blocks.some((b) => b.runs.some((r) => !r.hit && r.text.trim().length > 0));
 
   return {
     width,
@@ -71,18 +101,66 @@ export function normalizePinPayload(raw = {}) {
     text,
     comment,
     conversationTitle,
-    pngBase64,
-    focusRects,
+    blocks,
+    hasContext,
     screenX: Number.isFinite(Number(raw.screenX)) ? Math.round(Number(raw.screenX)) : null,
     screenY: Number.isFinite(Number(raw.screenY)) ? Math.round(Number(raw.screenY)) : null,
   };
 }
 
+function renderInnerRunHtml(run) {
+  const cls = [];
+  if (run.bold) cls.push('pin-b');
+  if (run.code) cls.push('pin-code');
+  if (run.italic) cls.push('pin-i');
+  const escaped = escapeHtml(run.text);
+  return cls.length > 0 ? `<span class="${cls.join(' ')}">${escaped}</span>` : escaped;
+}
+
+function renderGroupedRunsHtml(runs) {
+  const groups = [];
+  for (const run of runs) {
+    const isHit = Boolean(run.hit);
+    const prev = groups[groups.length - 1];
+    if (prev && prev.hit === isHit) {
+      prev.items.push(run);
+    } else {
+      groups.push({ hit: isHit, items: [run] });
+    }
+  }
+  return groups
+    .map((g) => `<span class="${g.hit ? 'pin-hit' : 'pin-ctx'}">${g.items.map(renderInnerRunHtml).join('')}</span>`)
+    .join('');
+}
+
+function renderBlocksHtml(blocks) {
+  return blocks
+    .map((blk) => {
+      const inner = renderGroupedRunsHtml(blk.runs);
+      const allHit = blk.runs.length > 0 && blk.runs.every((r) => r.hit);
+      if (blk.tag === 'pre') {
+        return `<pre class="pin-blk pin-blk-pre"><code>${inner}</code></pre>`;
+      }
+      if (blk.tag === 'li') {
+        return `<div class="pin-blk pin-blk-li"${allHit ? ' data-all-hit="1"' : ''}><span class="pin-bullet" aria-hidden="true">•</span><div class="pin-li-body">${inner}</div></div>`;
+      }
+      if (blk.tag === 'h') {
+        return `<div class="pin-blk pin-blk-h">${inner}</div>`;
+      }
+      if (blk.tag === 'quote') {
+        return `<div class="pin-blk pin-blk-quote">${inner}</div>`;
+      }
+      return `<div class="pin-blk pin-blk-p">${inner}</div>`;
+    })
+    .join('');
+}
+
 /**
- * Generates a self-contained Retina Spotlight Pin HTML document.
- * Layer 1: softly Gaussian-blurred surrounding chat context.
- * Layer 2: razor-sharp <clipPath> spotlight cutout of highlighted words + delicate semantic frame.
- * Interactive hover bar: Focus / Clear / Text mode switch, Copy, Opacity, Close (Esc).
+ * Generates a pure-vector, zero-innerHTML, Retina-crisp Spotlight Pin HTML document.
+ * - Focus mode: highlighted runs crisp with semantic highlight pill; surrounding context runs softly Gaussian-blurred.
+ * - Clear mode: removes blur cleanly with ZERO distortion — every character is native vector text.
+ * - Wheel zoom: native WKWebView pageZoom + proportional NSPanel resize (infinite vector sharpness!).
+ * - Hover-only toolbar (strictly driven by NSTrackingArea / pointerenter-mouseleave) & Copy Image only right-click menu.
  */
 export function buildPinCardHtml(rawPayload = {}) {
   const p = normalizePinPayload(rawPayload);
@@ -91,43 +169,21 @@ export function buildPinCardHtml(rawPayload = {}) {
   const pal = PIN_PALETTE[p.color] || PIN_PALETTE.amber;
   const strokeColor = isDark ? pal.darkStroke : pal.stroke;
   const fillColor = isDark ? pal.darkFill : pal.lightFill;
-  const hasImage = Boolean(p.pngBase64);
-  const hasFocus = p.focusRects.length > 0;
 
-  const clipRectsSvg = p.focusRects
-    .map((r) => {
-      const rx = Math.max(0, r.x - 6);
-      const ry = Math.max(0, r.y - 3);
-      const rw = Math.min(p.width - rx, r.width + 12);
-      const rh = Math.min(p.height - ry, r.height + 6);
-      return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="5" ry="5" />`;
-    })
-    .join('');
-
-  const frameRectsSvg = p.focusRects
-    .map((r) => {
-      const rx = Math.max(0, r.x - 6);
-      const ry = Math.max(0, r.y - 3);
-      const rw = Math.min(p.width - rx, r.width + 12);
-      const rh = Math.min(p.height - ry, r.height + 6);
-      return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="5" ry="5" fill="${fillColor}" stroke="${strokeColor}" stroke-width="1.25" stroke-opacity="0.76" />`;
-    })
-    .join('');
-
-  const frostColor = isDark ? 'rgba(14, 16, 22, 0.34)' : 'rgba(255, 255, 255, 0.36)';
   const cardBg = isDark ? '#151821' : '#ffffff';
-  const cardBorder = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)';
+  const cardBorder = isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(15, 23, 42, 0.13)';
   const textColor = isDark ? '#f3f4f6' : '#18181b';
   const mutedColor = isDark ? '#9ca3af' : '#64748b';
-  const barBg = isDark ? 'rgba(24, 27, 36, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+  const codeBg = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.06)';
+  const preBg = isDark ? '#1c202c' : '#f6f8fb';
+  const barBg = isDark ? 'rgba(26, 29, 39, 0.92)' : 'rgba(255, 255, 255, 0.94)';
 
   const labels = isEn
-    ? { focus: 'Focus', clear: 'Clear', text: 'Text', copy: 'Copy', copied: 'Copied', close: 'Close (Esc)', opacityTip: 'Scroll to adjust opacity' }
-    : { focus: '聚焦', clear: '原图', text: '文本', copy: '复制', copied: '已复制', close: '关闭 (Esc)', opacityTip: '滚轮可调透明度' };
+    ? { focus: 'Focus', clear: 'Original', copyImg: 'Copy', copied: 'Copied', close: 'Close (Esc)', menuCopyImg: 'Copy Image' }
+    : { focus: '聚焦', clear: '原图', copyImg: '复制', copied: '已复制', close: '关闭 (Esc)', menuCopyImg: '复制图片' };
 
-  const initialMode = hasImage ? (hasFocus ? 'focus' : 'clear') : 'text';
-  const imgHref = hasImage ? `data:image/png;base64,${p.pngBase64}` : '';
-  const safeTextJson = JSON.stringify(p.text).replace(/</g, '\\u003c');
+  const initialMode = p.hasContext ? 'focus' : 'clear';
+  const blocksHtml = renderBlocksHtml(p.blocks);
   const safeLabelsJson = JSON.stringify(labels).replace(/</g, '\\u003c');
 
   return `<!doctype html>
@@ -147,17 +203,19 @@ export function buildPinCardHtml(rawPayload = {}) {
     background: transparent;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
     user-select: none;
   }
   .pin-shell {
     position: relative;
     width: 100%;
-    height: 100%;
+    min-height: 100%;
     display: flex;
     flex-direction: column;
     border-radius: 14px;
     border: 1.5px solid ${cardBorder};
     background: ${cardBg};
+    color: ${textColor};
     overflow: hidden;
     cursor: grab;
   }
@@ -169,70 +227,112 @@ export function buildPinCardHtml(rawPayload = {}) {
     right: 0;
     height: 2.5px;
     background: ${strokeColor};
-    opacity: 0.9;
+    opacity: 0.92;
     z-index: 6;
     pointer-events: none;
   }
-  .pin-stage {
-    position: relative;
-    width: 100%;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    background: ${cardBg};
-  }
-  .pin-svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-  .pin-shell[data-mode="clear"] .pin-bg-blur {
-    filter: none !important;
-    opacity: 1 !important;
-  }
-  .pin-shell[data-mode="clear"] .pin-frost {
-    opacity: 0 !important;
-  }
-  .pin-shell[data-mode="text"] .pin-svg {
-    display: none;
-  }
-  .pin-text-view {
-    display: none;
-    width: 100%;
-    height: 100%;
-    padding: 18px 16px 14px;
-    overflow-y: auto;
-    color: ${textColor};
-    font-size: 13.5px;
-    line-height: 1.65;
-    white-space: pre-wrap;
+  .pin-content {
+    padding: 18px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    font-size: 14.5px;
+    line-height: 1.78;
     word-break: break-word;
-    user-select: text;
-    cursor: text;
+    overflow-wrap: anywhere;
   }
-  .pin-shell[data-mode="text"] .pin-text-view {
-    display: block;
+  .pin-blk-h {
+    font-size: 15.5px;
+    font-weight: 700;
+    line-height: 1.55;
+  }
+  .pin-blk-li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .pin-bullet {
+    flex-shrink: 0;
+    color: ${mutedColor};
+    font-weight: 700;
+    line-height: 1.78;
+    transition: filter 130ms ease, opacity 130ms ease;
+  }
+  .pin-shell[data-mode="focus"] .pin-blk-li:not([data-all-hit="1"]) .pin-bullet {
+    filter: blur(1.4px);
+    opacity: 0.42;
+  }
+  .pin-li-body { flex: 1; min-width: 0; }
+  .pin-blk-quote {
+    padding-left: 11px;
+    border-left: 3px solid ${cardBorder};
+    color: ${mutedColor};
+  }
+  .pin-blk-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: ${preBg};
+    border: 1px solid ${cardBorder};
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.62;
+    white-space: pre-wrap;
+    overflow-x: hidden;
+  }
+  .pin-b { font-weight: 700; }
+  .pin-i { font-style: italic; }
+  .pin-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.89em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: ${codeBg};
+  }
+  /* Sharp vector highlighted runs */
+  .pin-hit {
+    color: ${textColor};
+    background: ${fillColor};
+    border-radius: 4px;
+    padding: 1px 3px;
+    box-shadow: inset 0 0 0 1px ${strokeColor}66;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .pin-shell[data-mode="clear"] .pin-hit {
+    box-shadow: none;
+  }
+  /* Surrounding context runs: smooth vector Gaussian blur in Focus mode, razor-sharp native text in Original mode! */
+  .pin-ctx {
+    transition: filter 130ms ease, opacity 130ms ease;
+  }
+  .pin-shell[data-mode="focus"] .pin-ctx {
+    filter: blur(2.1px);
+    opacity: 0.44;
+  }
+  .pin-shell[data-mode="clear"] .pin-ctx {
+    filter: none;
+    opacity: 1;
   }
   .pin-comment {
-    padding: 8px 13px;
+    padding: 9px 20px 10px;
     border-top: 1px solid ${cardBorder};
-    background: ${isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.03)'};
+    background: ${isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.028)'};
     color: ${textColor};
-    font-size: 12px;
-    line-height: 1.48;
-    max-height: 76px;
-    overflow-y: auto;
+    font-size: 12.5px;
+    line-height: 1.5;
     word-break: break-word;
     flex-shrink: 0;
   }
+  /* Strict hover-only top-right floating toolbar (never shown when unhovered or during image capture!) */
   .pin-bar {
-    position: absolute;
+    position: fixed;
     top: 8px;
     right: 8px;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px 5px;
+    gap: 3px;
+    padding: 3px 4px;
     border-radius: 999px;
     border: 1px solid ${cardBorder};
     background: ${barBg};
@@ -240,19 +340,27 @@ export function buildPinCardHtml(rawPayload = {}) {
     -webkit-backdrop-filter: blur(12px);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
     opacity: 0;
+    pointer-events: none;
     transform: translateY(-2px);
     transition: opacity 120ms ease, transform 120ms ease;
-    z-index: 10;
+    z-index: 20;
   }
-  .pin-shell:hover .pin-bar,
-  .pin-bar:focus-within {
+  .pin-shell.is-hovered .pin-bar {
     opacity: 1;
+    pointer-events: auto;
     transform: translateY(0);
+  }
+  .pin-shell.is-capturing .pin-bar,
+  .pin-shell.is-capturing .pin-zoom-pill {
+    transition: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
   }
   .pin-btn {
     border: none;
     background: transparent;
-    color: ${textColor};
+    color: ${mutedColor};
     height: 24px;
     padding: 0 8px;
     border-radius: 999px;
@@ -265,72 +373,60 @@ export function buildPinCardHtml(rawPayload = {}) {
     justify-content: center;
     white-space: nowrap;
   }
-  .pin-btn:hover { background: ${isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)'}; }
-  .pin-btn[data-close="1"] { width: 24px; padding: 0; color: ${mutedColor}; }
+  .pin-btn:hover { background: ${isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)'}; color: ${textColor}; }
+  .pin-btn[data-active="1"] {
+    background: ${isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.09)'};
+    color: ${textColor};
+    font-weight: 600;
+  }
+  .pin-btn[data-close="1"] { width: 24px; padding: 0; }
   .pin-btn[data-close="1"]:hover { background: rgba(232, 74, 102, 0.18); color: #e84a66; }
-  .pin-badge {
-    position: absolute;
+  .pin-zoom-pill {
+    position: fixed;
     left: 10px;
-    bottom: 7px;
-    padding: 2px 7px;
+    bottom: 8px;
+    padding: 2px 8px;
     border-radius: 999px;
     background: ${barBg};
     border: 1px solid ${cardBorder};
     color: ${mutedColor};
-    font-size: 10px;
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     opacity: 0;
-    transition: opacity 120ms ease;
+    transition: opacity 140ms ease;
     pointer-events: none;
-    z-index: 9;
+    z-index: 18;
   }
-  .pin-shell:hover .pin-badge { opacity: 0.92; }
+  .pin-zoom-pill.is-shown { opacity: 0.94; }
 </style>
 </head>
 <body>
 <div class="pin-shell" id="pin-shell" data-mode="${initialMode}">
   <div class="pin-accent"></div>
   <div class="pin-bar" id="pin-bar">
-    ${hasImage ? `<button type="button" class="pin-btn" id="btn-mode">${initialMode === 'focus' ? labels.focus : labels.clear}</button>` : ''}
-    <button type="button" class="pin-btn" id="btn-copy">${labels.copy}</button>
-    <button type="button" class="pin-btn" id="btn-close" data-close="1" title="${escapeHtml(labels.close)}">×</button>
-  </div>
-  <div class="pin-stage">
     ${
-      hasImage
-        ? `<svg class="pin-svg" viewBox="0 0 ${p.width} ${p.height}" preserveAspectRatio="xMidYMid meet">
-      <defs>
-        <filter id="pin-blur" x="-8%" y="-8%" width="116%" height="116%">
-          <feGaussianBlur stdDeviation="2.2" />
-        </filter>
-        ${hasFocus ? `<clipPath id="pin-focus-clip">${clipRectsSvg}</clipPath>` : ''}
-      </defs>
-      <image class="pin-bg-blur" href="${imgHref}" x="0" y="0" width="${p.width}" height="${p.height}" filter="url(#pin-blur)" opacity="0.74" />
-      <rect class="pin-frost" x="0" y="0" width="${p.width}" height="${p.height}" fill="${frostColor}" />
-      ${
-        hasFocus
-          ? `<image href="${imgHref}" x="0" y="0" width="${p.width}" height="${p.height}" clip-path="url(#pin-focus-clip)" />
-      <g class="pin-frames">${frameRectsSvg}</g>`
-          : ''
-      }
-    </svg>`
+      p.hasContext
+        ? `<button type="button" class="pin-btn" id="btn-focus" data-active="${initialMode === 'focus' ? '1' : '0'}">${labels.focus}</button><button type="button" class="pin-btn" id="btn-clear" data-active="${initialMode === 'clear' ? '1' : '0'}">${labels.clear}</button>`
         : ''
     }
-    <div class="pin-text-view" id="pin-text">${escapeHtml(p.text)}</div>
-    <div class="pin-badge" id="pin-badge">${escapeHtml(labels.opacityTip)}</div>
+    <button type="button" class="pin-btn" id="btn-copy">${labels.copyImg}</button>
+    <button type="button" class="pin-btn" id="btn-close" data-close="1" title="${escapeHtml(labels.close)}">×</button>
   </div>
-  ${p.comment ? `<div class="pin-comment">${escapeHtml(p.comment)}</div>` : ''}
+  <div class="pin-content" id="pin-content">${blocksHtml}</div>
+  ${p.comment ? `<div class="pin-comment" id="pin-comment">${escapeHtml(p.comment)}</div>` : ''}
+  <div class="pin-zoom-pill" id="pin-zoom-pill">100%</div>
 </div>
 <script>
 (function () {
   const shell = document.getElementById('pin-shell');
-  const modeBtn = document.getElementById('btn-mode');
-  const copyBtn = document.getElementById('btn-copy');
-  const closeBtn = document.getElementById('btn-close');
-  const badge = document.getElementById('pin-badge');
-  const RAW_TEXT = ${safeTextJson};
+  const btnFocus = document.getElementById('btn-focus');
+  const btnClear = document.getElementById('btn-clear');
+  const btnCopy = document.getElementById('btn-copy');
+  const btnClose = document.getElementById('btn-close');
+  const zoomPill = document.getElementById('pin-zoom-pill');
   const L = ${safeLabelsJson};
-  const HAS_IMAGE = ${hasImage ? 'true' : 'false'};
-  const HAS_FOCUS = ${hasFocus ? 'true' : 'false'};
+  const BASE_W = ${p.width};
 
   function postHost(payload) {
     try {
@@ -342,31 +438,44 @@ export function buildPinCardHtml(rawPayload = {}) {
     return false;
   }
 
-  const modes = HAS_IMAGE ? (HAS_FOCUS ? ['focus', 'clear', 'text'] : ['clear', 'text']) : ['text'];
-  let modeIdx = Math.max(0, modes.indexOf(shell.getAttribute('data-mode')));
-  if (modeBtn) {
-    modeBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      modeIdx = (modeIdx + 1) % modes.length;
-      const next = modes[modeIdx];
-      shell.setAttribute('data-mode', next);
-      modeBtn.textContent = next === 'focus' ? L.focus : next === 'clear' ? L.clear : L.text;
-    });
-  }
+  // Native NSTrackingArea hook (reliable hover show/hide even when another app is active)
+  window.__agPinHover = function (on) {
+    shell.classList.toggle('is-hovered', Boolean(on));
+  };
+  window.__agPinCapturing = function (on) {
+    shell.classList.toggle('is-capturing', Boolean(on));
+  };
+  window.__agPinCopied = function () {
+    btnCopy.textContent = L.copied;
+    setTimeout(() => { btnCopy.textContent = L.copyImg; }, 1100);
+  };
 
-  copyBtn.addEventListener('click', async (ev) => {
+  // Fallback JS hover listeners (for non-macOS / Chromium preview)
+  shell.addEventListener('pointerenter', () => shell.classList.add('is-hovered'));
+  shell.addEventListener('mouseleave', () => shell.classList.remove('is-hovered'));
+
+  function setMode(m) {
+    shell.setAttribute('data-mode', m);
+    if (btnFocus) btnFocus.setAttribute('data-active', m === 'focus' ? '1' : '0');
+    if (btnClear) btnClear.setAttribute('data-active', m === 'clear' ? '1' : '0');
+  }
+  if (btnFocus) btnFocus.addEventListener('click', (ev) => { ev.stopPropagation(); setMode('focus'); });
+  if (btnClear) btnClear.addEventListener('click', (ev) => { ev.stopPropagation(); setMode('clear'); });
+
+  btnCopy.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    const sent = postHost({ cmd: 'copy', text: RAW_TEXT });
-    if (!sent && navigator.clipboard) {
-      try { await navigator.clipboard.writeText(RAW_TEXT); } catch {}
-    }
-    copyBtn.textContent = L.copied;
-    setTimeout(() => { copyBtn.textContent = L.copy; }, 1200);
+    postHost({ cmd: 'copyImage' });
   });
 
-  closeBtn.addEventListener('click', (ev) => {
+  btnClose.addEventListener('click', (ev) => {
     ev.stopPropagation();
     postHost({ cmd: 'close' });
+  });
+
+  // Disable Safari/WKWebView default Reload menu; pop clean native menu with Copy Image ONLY
+  document.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    postHost({ cmd: 'contextMenu', label: L.menuCopyImg });
   });
 
   document.addEventListener('keydown', (ev) => {
@@ -376,19 +485,16 @@ export function buildPinCardHtml(rawPayload = {}) {
     }
   });
 
-  // Smooth native window drag anywhere outside buttons & text-selection mode
+  // Smooth native window drag anywhere outside buttons
   let dragging = false;
   shell.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0) return;
-    if (ev.target.closest('button')) return;
-    if (shell.getAttribute('data-mode') === 'text' && ev.target.closest('#pin-text')) return;
+    if (ev.button !== 0 || ev.target.closest('button')) return;
     dragging = true;
     try { shell.setPointerCapture(ev.pointerId); } catch {}
     postHost({ cmd: 'dragStart' });
   });
   shell.addEventListener('pointermove', () => {
-    if (!dragging) return;
-    postHost({ cmd: 'dragMove' });
+    if (dragging) postHost({ cmd: 'dragMove' });
   });
   const endDrag = () => {
     if (!dragging) return;
@@ -398,18 +504,46 @@ export function buildPinCardHtml(rawPayload = {}) {
   shell.addEventListener('pointerup', endDrag);
   shell.addEventListener('pointercancel', endDrag);
 
-  // Scroll wheel adjusts translucent pin opacity (45% - 100%)
-  let opacity = 1.0;
+  // Scroll wheel -> TRUE VECTOR ZOOM (60% - 240%, ZERO blur, NO opacity change!)
+  // Smoothly adapts to both macOS trackpad inertia and discrete mouse wheel clicks.
+  let zoom = 1.0;
+  let zoomTimer = null;
+  let zoomCoalesce = null;
+  let pendingZoom = 1.0;
   shell.addEventListener('wheel', (ev) => {
-    if (shell.getAttribute('data-mode') === 'text') return;
     ev.preventDefault();
-    const step = ev.deltaY > 0 ? -0.06 : 0.06;
-    opacity = Math.max(0.45, Math.min(1.0, Math.round((opacity + step) * 100) / 100));
-    if (!postHost({ cmd: 'opacity', value: opacity })) {
-      shell.style.opacity = String(opacity);
+    if (!ev.deltaY) return;
+    const rawDelta = -ev.deltaY * (ev.deltaMode === 1 ? 0.04 : 0.0024);
+    const step = Math.max(-0.12, Math.min(0.12, rawDelta));
+    if (Math.abs(step) < 0.003) return;
+    const next = Math.max(0.6, Math.min(2.4, Math.round((zoom + step) * 100) / 100));
+    if (next === zoom) return;
+    zoom = next;
+    pendingZoom = zoom;
+    if (!zoomCoalesce) {
+      zoomCoalesce = setTimeout(() => {
+        zoomCoalesce = null;
+        postHost({ cmd: 'zoom', scale: pendingZoom });
+      }, 16);
     }
-    if (badge) badge.textContent = Math.round(opacity * 100) + '%';
+    if (zoomPill) {
+      zoomPill.textContent = Math.round(zoom * 100) + '%';
+      zoomPill.classList.add('is-shown');
+      if (zoomTimer) clearTimeout(zoomTimer);
+      zoomTimer = setTimeout(() => zoomPill.classList.remove('is-shown'), 850);
+    }
   }, { passive: false });
+
+  // Report exact natural rendered height so NSPanel fits complete lines with ZERO cropped characters!
+  const reportFit = () => {
+    const contentEl = document.getElementById('pin-content');
+    const cmtEl = document.getElementById('pin-comment');
+    const naturalH = Math.ceil((contentEl ? contentEl.scrollHeight : 96) + (cmtEl ? cmtEl.offsetHeight : 0) + 6);
+    const clampedH = Math.max(76, Math.min(620, naturalH));
+    postHost({ cmd: 'fitSize', width: BASE_W, height: clampedH });
+  };
+  if (document.readyState === 'complete') setTimeout(reportFit, 16);
+  else window.addEventListener('load', () => setTimeout(reportFit, 16), { once: true });
 })();
 </script>
 </body>
@@ -422,7 +556,7 @@ export function createDesktopPinManager({
   spawnImpl = spawn,
   log = () => {},
 } = {}) {
-  const activePins = new Map(); // id -> { child, createdAt }
+  const activePins = new Map();
   const limit = Math.max(1, Number(maxWindows) || MAX_PINNED_WINDOWS);
 
   function evictOldestIfNeeded() {
@@ -440,7 +574,6 @@ export function createDesktopPinManager({
   function writeTempPayload(obj) {
     const file = path.join(os.tmpdir(), `ag-pin-${process.pid}-${crypto.randomBytes(6).toString('hex')}.json`);
     fs.writeFileSync(file, JSON.stringify(obj), { encoding: 'utf8', mode: 0o600 });
-    // Safety cleanup fallback in case helper crashes before unlinking
     const t = setTimeout(() => {
       try {
         if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -452,9 +585,8 @@ export function createDesktopPinManager({
 
   function pin(rawPayload = {}) {
     const norm = normalizePinPayload(rawPayload);
-    const commentExtraH = norm.comment ? 58 : 0;
     const winW = norm.width;
-    const winH = Math.min(540, norm.height + commentExtraH);
+    const winH = norm.height;
     const pinId = `pin_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
 
     if (platform === 'darwin' && fs.existsSync(MACOS_JXA_PATH)) {
@@ -463,6 +595,7 @@ export function createDesktopPinManager({
       const payloadFile = writeTempPayload({
         width: winW,
         height: winH,
+        lang: norm.lang,
         screenX: norm.screenX,
         screenY: norm.screenY,
         html,
@@ -483,12 +616,11 @@ export function createDesktopPinManager({
 
     if (platform === 'win32' && fs.existsSync(WINDOWS_PS1_PATH)) {
       evictOldestIfNeeded();
+      const pal = PIN_PALETTE[norm.color] || PIN_PALETTE.amber;
       const payloadFile = writeTempPayload({
         ...norm,
-        winWidth: winW,
-        winHeight: winH,
-        strokeColor: (PIN_PALETTE[norm.color] || PIN_PALETTE.amber)[norm.theme === 'dark' ? 'darkStroke' : 'stroke'],
-        fillColor: (PIN_PALETTE[norm.color] || PIN_PALETTE.amber)[norm.theme === 'dark' ? 'darkFill' : 'lightFill'],
+        strokeColor: norm.theme === 'dark' ? pal.darkStroke : pal.stroke,
+        fillColor: norm.theme === 'dark' ? pal.darkFill : pal.lightFill,
       });
       const child = spawnImpl(
         'powershell.exe',
@@ -509,7 +641,6 @@ export function createDesktopPinManager({
       return { ok: true, mode: 'desktop-windows', pinId, width: winW, height: winH };
     }
 
-    // Fallback for Linux or environments without native helper: return spotlight payload for in-page floating card
     return {
       ok: true,
       mode: 'inpage-fallback',

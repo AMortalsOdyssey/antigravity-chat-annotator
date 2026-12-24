@@ -43,15 +43,14 @@
       quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
       quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~4 选色 · C 评论`,
       quickPinAria: '钉在桌面',
-      quickPinTitle: '钉在桌面（P · 高亮聚焦 + 周边模糊）',
-      pinToDesktop: '钉在桌面（聚焦置顶）',
+      quickPinTitle: '钉在桌面（P · 矢量聚焦置顶）',
+      pinToDesktop: '钉在桌面（矢量聚焦置顶）',
       pinModeFocus: '聚焦',
       pinModeClear: '原图',
-      pinModeText: '文本',
       pinCopy: '复制',
       pinCopied: '已复制',
-      toastPinned: '已钉在桌面（悬停可切换原图/复制，滚轮调透明度）',
-      toastPinnedInPage: '已置顶悬浮卡片（可拖拽，悬停可切换原图/复制）',
+      toastPinned: '已钉在桌面（滚轮可矢量缩放，右键复制图片）',
+      toastPinnedInPage: '已置顶悬浮卡片（可拖拽，悬停可切原图）',
       toastPinFail: (e) => `置顶失败：${e}`,
       quickDelAria: '删除标记',
       quickDelTitle: '删除标记（D / Backspace）',
@@ -232,14 +231,13 @@
       quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
       quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-4 color · C comment`,
       quickPinAria: 'Pin to desktop',
-      quickPinTitle: 'Pin to desktop (P · focus highlight + blurred context)',
+      quickPinTitle: 'Pin to desktop (P · vector spotlight card)',
       pinToDesktop: 'Pin to desktop',
       pinModeFocus: 'Focus',
-      pinModeClear: 'Clear',
-      pinModeText: 'Text',
+      pinModeClear: 'Original',
       pinCopy: 'Copy',
       pinCopied: 'Copied',
-      toastPinned: 'Pinned to desktop (hover for controls, scroll for opacity)',
+      toastPinned: 'Pinned to desktop (scroll to zoom, right-click to copy image)',
       toastPinnedInPage: 'Pinned floating note (drag to move, hover for controls)',
       toastPinFail: (e) => `Pin failed: ${e}`,
       quickDelAria: 'Delete highlight',
@@ -1350,27 +1348,26 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.2.0', latestVersion: BOOT.version || '2.2.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.3.0', latestVersion: BOOT.version || '2.3.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.2.0' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.3.0' };
         }
         if (action === 'pinToDesktop') {
           return {
             ok: true,
             mode: 'inpage-fallback',
             pinId: uid('pin'),
-            width: params.clip?.width || 380,
-            height: params.clip?.height || 130,
+            width: params.width || 460,
+            height: params.height || 150,
             payload: {
-              width: params.clip?.width || 380,
-              height: params.clip?.height || 130,
+              width: params.width || 460,
+              height: params.height || 150,
+              blocks: Array.isArray(params.blocks) ? params.blocks : [],
               text: params.text || '',
               comment: params.comment || '',
               color: params.color || 'amber',
               theme: params.theme || 'light',
-              focusRects: params.focusRects || [],
-              pngBase64: '',
             },
           };
         }
@@ -1768,8 +1765,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.2.0',
-      latestVersion: BOOT.version || '2.2.0',
+      currentVersion: BOOT.version || '2.3.0',
+      latestVersion: BOOT.version || '2.3.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2792,134 +2789,270 @@
       toolbarEl.style.top = `${pos.top}px`;
     }
 
-    function computePinGeometry(range, convEl) {
-      let rawRects = [];
-      try {
-        rawRects = Array.from(range.getClientRects?.() || []).filter((r) => r && r.width >= 1 && r.height >= 4);
-      } catch {}
-      if (rawRects.length === 0) {
-        try {
-          const br = range.getBoundingClientRect?.();
-          if (br && br.width > 0 && br.height > 0) rawRects = [br];
-        } catch {}
+    function trimContextBoundary(text, keepTail) {
+      const MAX_SIDE = 160;
+      if (!text || text.length <= MAX_SIDE) return text;
+      if (keepTail) {
+        // Trim start cleanly at sentence/clause/word boundary so we never cut a word in half
+        const windowStr = text.slice(-MAX_SIDE);
+        const m = windowStr.match(/[。！？.!?\n，,;；\s]/);
+        if (m && m.index !== undefined && m.index < 60) {
+          return `…${windowStr.slice(m.index + 1).trimStart()}`;
+        }
+        return `…${windowStr.trimStart()}`;
       }
-      if (rawRects.length === 0) return null;
+      const windowStr = text.slice(0, MAX_SIDE);
+      let cut = -1;
+      for (let i = windowStr.length - 1; i >= Math.max(0, windowStr.length - 60); i--) {
+        if (/[。！？.!?\n，,;；\s]/.test(windowStr[i])) {
+          cut = i;
+          break;
+        }
+      }
+      if (cut > 20) return `${windowStr.slice(0, cut + 1).trimEnd()}…`;
+      return `${windowStr.trimEnd()}…`;
+    }
 
-      // Merge per-line rects smoothly so bold / code / math stays a crisp single spotlight strip
-      const items = rawRects.map((r) => ({
-        left: r.left,
-        top: r.top,
-        right: r.right,
-        bottom: r.bottom,
-        width: r.width,
-        height: r.height,
-        cy: (r.top + r.bottom) / 2,
-      }));
-      const heights = items.map((v) => v.height).sort((a, b) => a - b);
-      const medianH = Math.min(30, Math.max(14, heights[Math.floor(heights.length / 2)] || 20));
-      const merged = [];
-      for (const r of items) {
-        const prev = merged[merged.length - 1];
-        const sameLine =
-          prev &&
-          Math.abs(prev.cy - r.cy) <= Math.max(medianH * 0.72, 13) &&
-          r.left <= prev.right + 18 &&
-          r.right >= prev.left - 8;
-        if (sameLine) {
-          prev.left = Math.min(prev.left, r.left);
-          prev.right = Math.max(prev.right, r.right);
-          prev.top = Math.min(prev.top, r.top);
-          prev.bottom = Math.max(prev.bottom, r.bottom);
-          prev.width = prev.right - prev.left;
-          prev.height = prev.bottom - prev.top;
-          prev.cy = (prev.top + prev.bottom) / 2;
-        } else {
-          merged.push({ ...r });
+    function extractPinBlocksFromRange(range, convEl) {
+      if (!range) return [];
+      const root = convEl || getActivePane()?.convEl || doc.body;
+      const BLOCK_SEL = 'p, li, pre, blockquote, td, th, h1, h2, h3, h4, h5, h6';
+      const SHOW_TEXT = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
+
+      const collectBlockTag = (node) => {
+        const tn = String(node.tagName || '').toUpperCase();
+        if (tn === 'PRE') return 'pre';
+        if (tn === 'LI') return 'li';
+        if (tn === 'P' && node.parentElement?.tagName === 'LI' && node === node.parentElement.querySelector('p')) return 'li';
+        if (tn === 'BLOCKQUOTE') return 'quote';
+        if (/^H[1-6]$/.test(tn)) return 'h';
+        return 'p';
+      };
+
+      const isTextNodeHitSlice = (tn) => {
+        const val = String(tn.nodeValue || '');
+        if (!val) return [];
+        const len = val.length;
+        try {
+          if (tn === range.startContainer && tn === range.endContainer) {
+            const s = Math.max(0, Math.min(len, range.startOffset));
+            const e = Math.max(s, Math.min(len, range.endOffset));
+            const parts = [];
+            if (s > 0) parts.push({ text: val.slice(0, s), hit: false });
+            if (e > s) parts.push({ text: val.slice(s, e), hit: true });
+            if (e < len) parts.push({ text: val.slice(e), hit: false });
+            return parts;
+          }
+          if (tn === range.startContainer) {
+            const s = Math.max(0, Math.min(len, range.startOffset));
+            const parts = [];
+            if (s > 0) parts.push({ text: val.slice(0, s), hit: false });
+            if (s < len) parts.push({ text: val.slice(s), hit: true });
+            return parts;
+          }
+          if (tn === range.endContainer) {
+            const e = Math.max(0, Math.min(len, range.endOffset));
+            const parts = [];
+            if (e > 0) parts.push({ text: val.slice(0, e), hit: true });
+            if (e < len) parts.push({ text: val.slice(e), hit: false });
+            return parts;
+          }
+          if (typeof range.intersectsNode === 'function' && range.intersectsNode(tn)) {
+            return [{ text: val, hit: true }];
+          }
+        } catch {}
+        return [{ text: val, hit: false }];
+      };
+
+      // Locate complete semantic blocks intersecting the selection (never slicing half-lines!)
+      const startEl = range.startContainer?.nodeType === 1 ? range.startContainer : range.startContainer?.parentElement;
+      const endEl = range.endContainer?.nodeType === 1 ? range.endContainer : range.endContainer?.parentElement;
+      const startBlk = startEl?.closest?.(BLOCK_SEL);
+      const endBlk = endEl?.closest?.(BLOCK_SEL);
+
+      const candidateBlocks = [];
+      if (startBlk && startBlk === endBlk && root.contains(startBlk)) {
+        candidateBlocks.push(startBlk);
+      } else {
+        const allBlocks = Array.from(root.querySelectorAll?.(BLOCK_SEL) || []);
+        for (const blk of allBlocks) {
+          if (blk.closest?.(`#${PORTAL_ID}`) || blk.closest?.(EDITABLE_SEL)) continue;
+          try {
+            if (typeof range.intersectsNode === 'function' && !range.intersectsNode(blk)) continue;
+          } catch {
+            continue;
+          }
+          // Skip outer container blocks (e.g., parent <li> wrapping nested <ul>/<p>) if an inner block already intersects
+          const hasIntersectingChildBlock = Array.from(blk.querySelectorAll?.(BLOCK_SEL) || []).some((ch) => {
+            try { return range.intersectsNode?.(ch); } catch { return false; }
+          });
+          if (hasIntersectingChildBlock) continue;
+          candidateBlocks.push(blk);
+          if (candidateBlocks.length >= 6) break;
         }
       }
 
-      const minL = Math.min(...merged.map((r) => r.left));
-      const maxR = Math.max(...merged.map((r) => r.right));
-      const minT = Math.min(...merged.map((r) => r.top));
-      const maxB = Math.max(...merged.map((r) => r.bottom));
-
-      const vw = win.innerWidth || 1280;
-      const vh = win.innerHeight || 800;
-      const paneRect = convEl?.getBoundingClientRect?.() || { left: 0, top: 44, right: vw, bottom: vh - 60 };
-      const boundL = Math.max(0, Math.round(paneRect.left));
-      const boundR = Math.min(vw, Math.round(paneRect.right));
-      const boundT = Math.max(44, Math.round(paneRect.top));
-      const boundB = Math.min(vh - 20, Math.round(paneRect.bottom));
-
-      const padX = 46;
-      const padY = 30;
-      let x = Math.max(boundL, Math.round(minL - padX));
-      let y = Math.max(boundT, Math.round(minT - padY));
-      let right = Math.min(boundR, Math.round(maxR + padX));
-      let bottom = Math.min(boundB, Math.round(maxB + padY));
-
-      // Keep comfortable floating card dimensions (min 280x88, max 620x420)
-      let width = right - x;
-      if (width < 280) {
-        const extra = Math.ceil((280 - width) / 2);
-        x = Math.max(boundL, x - extra);
-        right = Math.min(boundR, x + 280);
-        width = Math.max(160, right - x);
-      } else if (width > 620) {
-        width = 620;
-      }
-      let height = bottom - y;
-      if (height < 88) {
-        const extra = Math.ceil((88 - height) / 2);
-        y = Math.max(boundT, y - extra);
-        bottom = Math.min(boundB, y + 88);
-        height = Math.max(68, bottom - y);
-      } else if (height > 420) {
-        height = 420;
+      if (candidateBlocks.length === 0) {
+        const anc = range.commonAncestorContainer?.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer?.parentElement;
+        if (anc && root.contains(anc) && !anc.closest?.(`#${PORTAL_ID}`) && String(anc.textContent || '').length <= 600) {
+          candidateBlocks.push(anc);
+        } else {
+          return [];
+        }
       }
 
-      const focusRects = merged
-        .map((r) => ({
-          x: Math.max(0, Math.round((r.left - x) * 10) / 10),
-          y: Math.max(0, Math.round((r.top - y) * 10) / 10),
-          width: Math.min(width, Math.round(r.width * 10) / 10),
-          height: Math.min(height, Math.round(r.height * 10) / 10),
-        }))
-        .filter((r) => r.width >= 2 && r.height >= 4 && r.y < height);
+      const outBlocks = [];
+      for (const blk of candidateBlocks) {
+        const tag = collectBlockTag(blk);
+        const runs = [];
+        const walker = doc.createTreeWalker(blk, SHOW_TEXT, {
+          acceptNode(n) {
+            if (!n || !n.nodeValue) return 2;
+            const pe = n.parentElement;
+            if (!pe || pe.closest?.(`#${PORTAL_ID}`) || pe.closest?.('script,style,noscript')) return 2;
+            // For <li> containing nested sub-lists, stop before nested <ul>/<ol>
+            if (tag === 'li') {
+              const nestedList = pe.closest?.('ul,ol');
+              if (nestedList && blk.contains(nestedList) && nestedList !== blk) return 2;
+            }
+            return 1;
+          },
+        });
+        let tn;
+        while ((tn = walker.nextNode())) {
+          const pe = tn.parentElement;
+          const bold = Boolean(pe?.closest?.('strong,b'));
+          const italic = Boolean(pe?.closest?.('em,i'));
+          const code = tag !== 'pre' && Boolean(pe?.closest?.('code'));
+          const slices = isTextNodeHitSlice(tn);
+          for (const sl of slices) {
+            if (!sl.text) continue;
+            const prev = runs[runs.length - 1];
+            if (prev && prev.hit === sl.hit && Boolean(prev.bold) === bold && Boolean(prev.code) === code && Boolean(prev.italic) === italic) {
+              prev.text += sl.text;
+            } else {
+              runs.push({
+                text: sl.text,
+                hit: sl.hit,
+                ...(bold ? { bold: true } : {}),
+                ...(code ? { code: true } : {}),
+                ...(italic ? { italic: true } : {}),
+              });
+            }
+          }
+        }
+        if (runs.length === 0) continue;
 
+        // Trim only ultra-long surrounding context cleanly at sentence/word boundaries (never mid-char!)
+        const firstHitIdx = runs.findIndex((r) => r.hit);
+        const lastHitIdx = runs.length - 1 - runs.slice().reverse().findIndex((r) => r.hit);
+        if (firstHitIdx > 0 && tag !== 'pre') {
+          let leadChars = 0;
+          for (let i = firstHitIdx - 1; i >= 0; i--) {
+            if (leadChars >= 160) {
+              runs.splice(0, i + 1);
+              if (runs[0] && !runs[0].hit && !runs[0].text.startsWith('…')) runs[0].text = `…${runs[0].text.trimStart()}`;
+              break;
+            }
+            if (leadChars + runs[i].text.length > 160) {
+              runs[i].text = trimContextBoundary(runs[i].text, true);
+              if (i > 0) runs.splice(0, i);
+              break;
+            }
+            leadChars += runs[i].text.length;
+          }
+        }
+        const curLastHit = runs.length - 1 - runs.slice().reverse().findIndex((r) => r.hit);
+        if (curLastHit >= 0 && curLastHit < runs.length - 1 && tag !== 'pre') {
+          let tailChars = 0;
+          for (let i = curLastHit + 1; i < runs.length; i++) {
+            if (tailChars >= 160) {
+              runs.splice(i);
+              if (runs[runs.length - 1] && !runs[runs.length - 1].hit && !runs[runs.length - 1].text.endsWith('…')) {
+                runs[runs.length - 1].text = `${runs[runs.length - 1].text.trimEnd()}…`;
+              }
+              break;
+            }
+            if (tailChars + runs[i].text.length > 160) {
+              runs[i].text = trimContextBoundary(runs[i].text, false);
+              runs.splice(i + 1);
+              break;
+            }
+            tailChars += runs[i].text.length;
+          }
+        }
+        outBlocks.push({ tag, runs });
+      }
+      return outBlocks;
+    }
+
+    function computePinCardSize(range, convEl, blocks) {
+      let rect = null;
+      try {
+        rect = range?.getBoundingClientRect?.() || null;
+      } catch {}
+      const paneW = convEl?.getBoundingClientRect?.()?.width || 620;
+      const totalChars = blocks.reduce((sum, b) => sum + b.runs.reduce((s, r) => s + r.text.length, 0), 0);
+      // Choose crisp editorial card width (360..580px) so lines wrap naturally with zero truncation
+      const idealW = totalChars <= 60 ? 380 : totalChars <= 160 ? 480 : 560;
+      const width = Math.round(Math.max(320, Math.min(580, paneW - 24, idealW)));
+      const estLines = Math.max(2, Math.ceil(totalChars / Math.max(20, Math.floor((width - 40) / 14))) + blocks.length - 1);
+      const height = Math.round(Math.max(86, Math.min(460, estLines * 26 + 38)));
       return {
-        clip: { x, y, width, height },
-        focusRects,
-        screenX: Math.round((win.screenX || 0) + x),
-        screenY: Math.round((win.screenY || 0) + y),
+        width,
+        height,
+        screenX: rect ? Math.round((win.screenX || 0) + rect.left) : null,
+        screenY: rect ? Math.round((win.screenY || 0) + rect.top) : null,
+        anchorX: rect ? Math.round(rect.left) : 60,
+        anchorY: rect ? Math.round(rect.top) : 80,
       };
     }
 
-    function mountInPageFallbackPin(payload, clip) {
+    function mountInPageFallbackPin(payload, anchor) {
       if (!portalEl) return;
       const L = tr();
       while (inPagePins.length >= 8) {
         const old = inPagePins.shift();
         try { old?.remove?.(); } catch {}
       }
-      const w = Math.min(540, Math.max(260, Number(payload.width) || 340));
+      const w = Math.min(560, Math.max(300, Number(payload.width) || 440));
+      const blocks = Array.isArray(payload.blocks) && payload.blocks.length > 0
+        ? payload.blocks
+        : [{ tag: 'p', runs: [{ text: payload.text || '', hit: true }] }];
+      const hasCtx = blocks.some((b) => b.runs.some((r) => !r.hit && r.text.trim()));
       const card = el('div', {
         class: 'ag-ann-inpage-pin ag-ann-glass ag-ann-enter',
         'data-color': payload.color || 'amber',
+        'data-mode': hasCtx ? 'focus' : 'clear',
         role: 'dialog',
         'aria-label': L.quickPinAria,
       });
       card.style.width = `${w}px`;
-      const head = el('div', { class: 'ag-ann-inpage-pin-head' });
-      const title = el('span', { class: 'ag-ann-inpage-pin-title' });
-      title.append(svgIcon('pin', 12), el('span', null, L.quickPinAria));
-      const ops = el('div', { class: 'ag-ann-inpage-pin-ops' });
+
+      const bar = el('div', { class: 'ag-ann-inpage-pin-bar' });
+      if (hasCtx) {
+        const bFocus = el('button', { type: 'button', class: 'ag-ann-inpage-pin-btn', 'data-active': '1' }, L.pinModeFocus);
+        const bClear = el('button', { type: 'button', class: 'ag-ann-inpage-pin-btn', 'data-active': '0' }, L.pinModeClear);
+        bFocus.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          card.setAttribute('data-mode', 'focus');
+          bFocus.setAttribute('data-active', '1');
+          bClear.setAttribute('data-active', '0');
+        });
+        bClear.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          card.setAttribute('data-mode', 'clear');
+          bFocus.setAttribute('data-active', '0');
+          bClear.setAttribute('data-active', '1');
+        });
+        bar.append(bFocus, bClear);
+      }
       const cp = el('button', { type: 'button', class: 'ag-ann-inpage-pin-btn' }, L.pinCopy);
       cp.addEventListener('click', (ev) => {
         ev.stopPropagation();
         copyToClipboard(payload.text || '').then(() => {
           cp.textContent = L.pinCopied;
-          setTimeout(() => { cp.textContent = L.pinCopy; }, 1200);
+          setTimeout(() => { cp.textContent = L.pinCopy; }, 1100);
         });
       });
       const cls = el('button', { type: 'button', class: 'ag-ann-inpage-pin-btn', title: L.closeEsc }, '×');
@@ -2929,35 +3062,69 @@
         const idx = inPagePins.indexOf(card);
         if (idx >= 0) inPagePins.splice(idx, 1);
       });
-      ops.append(cp, cls);
-      head.append(title, ops);
+      bar.append(cp, cls);
 
-      const body = el('div', { class: 'ag-ann-inpage-pin-body' }, payload.text || '');
-      card.append(head, body);
+      const body = el('div', { class: 'ag-ann-inpage-pin-body' });
+      for (const blk of blocks) {
+        const row = el('div', { class: `ag-ann-inpage-blk ag-ann-inpage-blk-${blk.tag || 'p'}` });
+        if (blk.tag === 'li') row.appendChild(el('span', { class: 'ag-ann-inpage-bullet' }, '• '));
+        let curWrap = null;
+        let curHit = null;
+        for (const r of blk.runs) {
+          const isHit = Boolean(r.hit);
+          if (!curWrap || curHit !== isHit) {
+            curHit = isHit;
+            curWrap = el('span', { class: isHit ? 'ag-ann-inpage-hit' : 'ag-ann-inpage-ctx' });
+            row.appendChild(curWrap);
+          }
+          if (r.bold || r.code || r.italic) {
+            const inner = el('span', {}, r.text);
+            if (r.bold) inner.style.fontWeight = '700';
+            if (r.italic) inner.style.fontStyle = 'italic';
+            if (r.code) inner.style.fontFamily = 'ui-monospace, Menlo, monospace';
+            curWrap.appendChild(inner);
+          } else {
+            curWrap.appendChild(doc.createTextNode(r.text));
+          }
+        }
+        body.appendChild(row);
+      }
+
+      card.append(bar, body);
       if (payload.comment) {
         card.appendChild(el('div', { class: 'ag-ann-inpage-pin-cmt' }, payload.comment));
       }
 
-      // Smooth pointer drag inside window
+      // Drag anywhere outside buttons
       let dragState = null;
-      head.addEventListener('pointerdown', (ev) => {
-        if (ev.target.closest('button')) return;
+      card.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 || ev.target.closest('button')) return;
         ev.stopPropagation();
         const r = card.getBoundingClientRect();
         dragState = { sx: ev.clientX, sy: ev.clientY, ox: r.left, oy: r.top };
-        try { head.setPointerCapture(ev.pointerId); } catch {}
+        try { card.setPointerCapture(ev.pointerId); } catch {}
       });
-      head.addEventListener('pointermove', (ev) => {
+      card.addEventListener('pointermove', (ev) => {
         if (!dragState) return;
         const pos = clampPosition(dragState.ox + (ev.clientX - dragState.sx), dragState.oy + (ev.clientY - dragState.sy), card.offsetWidth || w, card.offsetHeight || 120);
         card.style.left = `${pos.left}px`;
         card.style.top = `${pos.top}px`;
       });
       const endDrag = () => { dragState = null; };
-      head.addEventListener('pointerup', endDrag);
-      head.addEventListener('pointercancel', endDrag);
+      card.addEventListener('pointerup', endDrag);
+      card.addEventListener('pointercancel', endDrag);
 
-      const pos = clampPosition((clip?.x ?? 40) + 18, (clip?.y ?? 70) + 18, w, 140);
+      // Wheel vector zoom on fallback card too
+      let scale = 1.0;
+      card.addEventListener('wheel', (ev) => {
+        ev.preventDefault();
+        const step = ev.deltaY < 0 ? 0.08 : -0.08;
+        scale = Math.max(0.6, Math.min(2.4, Math.round((scale + step) * 100) / 100));
+        card.style.transformOrigin = 'top left';
+        card.style.transform = `scale(${scale})`;
+      }, { passive: false });
+
+      const pos = clampPosition((anchor?.anchorX ?? 40) + 18, (anchor?.anchorY ?? 70) + 18, w, 140);
       card.style.left = `${pos.left}px`;
       card.style.top = `${pos.top}px`;
       portalEl.appendChild(card);
@@ -2966,34 +3133,20 @@
 
     async function pinRangeToDesktop({ range, convEl, exact, color, comment = '', conversationTitle = '' }) {
       const L = tr();
-      const geom = range ? computePinGeometry(range, convEl) : null;
-      // Hide floating plugin chrome & blue browser selection for 1 paint frame so screenshot is editorial-clean!
+      // Instant vector extraction (<2ms): ZERO Page.captureScreenshot flash, ZERO half-cut letters!
+      const blocks = extractPinBlocksFromRange(range, convEl);
+      const sz = computePinCardSize(range, convEl, blocks);
       closeToolbar();
       closePopover();
       clearHoverFocus();
-      try {
-        win.getSelection?.()?.removeAllRanges?.();
-      } catch {}
-      await new Promise((r) => {
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          r();
-        };
-        setTimeout(finish, 40);
-        if (typeof win.requestAnimationFrame === 'function') {
-          win.requestAnimationFrame(() => win.requestAnimationFrame(finish));
-        }
-      });
 
       try {
         const res = await rpc.call('pinToDesktop', {
-          clip: geom?.clip || null,
-          focusRects: geom?.focusRects || [],
-          screenX: geom?.screenX ?? null,
-          screenY: geom?.screenY ?? null,
-          dpr: Number(win.devicePixelRatio || 2),
+          width: sz.width,
+          height: sz.height,
+          blocks,
+          screenX: sz.screenX,
+          screenY: sz.screenY,
           text: String(exact || ''),
           comment: String(comment || ''),
           color: COLOR_LABEL[color] ? color : settings.defaultColor,
@@ -3002,7 +3155,7 @@
           conversationTitle: conversationTitle || getConversationTitle(),
         });
         if (res?.mode === 'inpage-fallback') {
-          mountInPageFallbackPin(res.payload || { text: exact, comment, color, width: geom?.clip?.width || 360 }, geom?.clip);
+          mountInPageFallbackPin(res.payload || { blocks, text: exact, comment, color, width: sz.width }, sz);
           showToast(L.toastPinnedInPage);
         } else if (res?.ok) {
           showToast(L.toastPinned);
@@ -4886,7 +5039,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.2.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.3.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -4926,7 +5079,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.2.0';
+              const ver = res.currentVersion || BOOT.version || '2.3.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5051,7 +5204,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.2.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.3.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -6247,7 +6400,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.2.0',
+      version: BOOT.version || '2.3.0',
       destroy,
       syncConversation,
       reanchorAll,

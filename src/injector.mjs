@@ -13,7 +13,7 @@ export const RPC_BINDING_NAME = '__agChatAnnotatorRpc';
 export const MAX_RPC_PAYLOAD_BYTES = 256 * 1024;
 export const MAX_MUTATIONS_PER_SEC = 60;
 export const MAX_CONTEXT_FRAMES = 64;
-export const CLIENT_VERSION = '2.2.0';
+export const CLIENT_VERSION = '2.3.0';
 const CLIENT_DIR = path.join(__dirname, 'client');
 const CLIENT_FILES = ['styles.css', 'anchor-engine.js', 'annotator-client.js'];
 const MUTATING_ACTIONS = new Set([
@@ -278,35 +278,11 @@ export function createInjector({
           break;
         }
         case 'pinToDesktop': {
-          const clip = params.clip && typeof params.clip === 'object' ? params.clip : null;
-          let pngBase64 = '';
-          if (clip && Number(clip.width) >= 20 && Number(clip.height) >= 20) {
-            const scale = Math.max(2, Math.min(2.5, Number(params.dpr) || 2));
-            try {
-              const shot = await entry.session.send(
-                'Page.captureScreenshot',
-                {
-                  format: 'png',
-                  clip: {
-                    x: Math.max(0, Number(clip.x) || 0),
-                    y: Math.max(0, Number(clip.y) || 0),
-                    width: Math.min(680, Math.max(20, Number(clip.width) || 320)),
-                    height: Math.min(460, Math.max(20, Number(clip.height) || 120)),
-                    scale,
-                  },
-                },
-                5000
-              );
-              if (typeof shot?.data === 'string') pngBase64 = shot.data;
-            } catch (shotErr) {
-              log(`[chat-annotator] pin screenshot fallback to text mode: ${shotErr?.message || shotErr}`);
-            }
-          }
+          // Pure vector semantic block pin: ZERO Page.captureScreenshot flash, instant launch!
           data = pinManager.pin({
-            width: clip?.width || params.width || 400,
-            height: clip?.height || params.height || 140,
-            focusRects: params.focusRects || [],
-            pngBase64,
+            width: params.width || 480,
+            height: params.height || 160,
+            blocks: Array.isArray(params.blocks) ? params.blocks : [],
             text: params.text || '',
             comment: params.comment || '',
             color: params.color || 'amber',

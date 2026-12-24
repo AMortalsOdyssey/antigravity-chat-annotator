@@ -1,5 +1,9 @@
-// Native macOS Always-On-Top Frameless Floating Pin Panel (NSPanel + WKWebView).
-// Launched via built-in `osascript -l JavaScript pin-macos.jxa <payload.json>` (zero external deps, zero Dock icon).
+// Native macOS Always-On-Top Vector Floating Pin Panel (NSPanel + WKWebView).
+// Features:
+// - True vector zoom via WKWebView.pageZoom + proportional NSPanel resize (zero blur at 60%-240%).
+// - Strict hover-only toolbar via native NSTrackingArea (active even when other apps are focused).
+// - Clean native right-click NSMenu with ONLY "复制图片 / Copy Image" (zero Safari Reload).
+// - Retina PNG image copy via WKWebView.takeSnapshotWithConfigurationCompletionHandler -> NSPasteboard.
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
 ObjC.import('Foundation');
@@ -9,7 +13,6 @@ function run(argv) {
   const payloadPath = String(argv[0]);
   const fm = $.NSFileManager.defaultManager;
   const nsContent = $.NSString.stringWithContentsOfFileEncodingError(payloadPath, $.NSUTF8StringEncoding, $());
-  // Immediately delete temporary payload file so nothing lingers in /tmp
   try {
     fm.removeItemAtPathError(payloadPath, $());
   } catch (e) {}
@@ -22,8 +25,12 @@ function run(argv) {
     return;
   }
 
-  const width = Math.max(220, Math.min(720, Number(payload.width) || 420));
-  const height = Math.max(72, Math.min(560, Number(payload.height) || 160));
+  let baseW = Math.max(300, Math.min(640, Number(payload.width) || 480));
+  let baseH = Math.max(76, Math.min(620, Number(payload.height) || 150));
+  let currentScale = 1.0;
+  let shown = false;
+  const isEn = payload.lang === 'en';
+  const copyMenuTitle = isEn ? 'Copy Image' : '复制图片';
   const html = String(payload.html || '');
 
   const app = $.NSApplication.sharedApplication;
@@ -31,20 +38,20 @@ function run(argv) {
 
   const screen = $.NSScreen.mainScreen || $.NSScreen.screens.objectAtIndex(0);
   const sFrame = screen.visibleFrame;
-  let originX = Math.round(sFrame.origin.x + sFrame.size.width - width - 36);
-  let originY = Math.round(sFrame.origin.y + sFrame.size.height - height - 48);
+  let originX = Math.round(sFrame.origin.x + sFrame.size.width - baseW - 36);
+  let originY = Math.round(sFrame.origin.y + sFrame.size.height - baseH - 48);
 
   if (typeof payload.screenX === 'number' && typeof payload.screenY === 'number') {
     const fullH = screen.frame.size.height;
-    const candX = Math.round(payload.screenX);
-    const candY = Math.round(fullH - payload.screenY - height);
-    originX = Math.max(sFrame.origin.x + 12, Math.min(sFrame.origin.x + sFrame.size.width - width - 12, candX));
-    originY = Math.max(sFrame.origin.y + 12, Math.min(sFrame.origin.y + sFrame.size.height - height - 12, candY));
+    const candX = Math.round(payload.screenX + 18);
+    const candY = Math.round(fullH - payload.screenY - baseH - 12);
+    originX = Math.max(sFrame.origin.x + 12, Math.min(sFrame.origin.x + sFrame.size.width - baseW - 12, candX));
+    originY = Math.max(sFrame.origin.y + 12, Math.min(sFrame.origin.y + sFrame.size.height - baseH - 12, candY));
   }
 
   const style = $.NSWindowStyleMaskBorderless | $.NSWindowStyleMaskNonactivatingPanel;
   const panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
-    $.NSMakeRect(originX, originY, width, height),
+    $.NSMakeRect(originX, originY, baseW, baseH),
     style,
     $.NSBackingStoreBuffered,
     false
@@ -57,13 +64,94 @@ function run(argv) {
   panel.collectionBehavior =
     $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary;
 
+  let webview = null;
   let dragStartMouse = null;
   let dragStartOrigin = null;
 
+  function evalJs(code) {
+    if (!webview) return;
+    try {
+      webview.evaluateJavaScriptCompletionHandler(code, $());
+    } catch (e) {}
+  }
+
+  function applyScale(nextScale) {
+    const sc = Math.max(0.6, Math.min(2.4, Number(nextScale) || 1.0));
+    const curFrame = panel.frame;
+    const cx = curFrame.origin.x + curFrame.size.width / 2;
+    const cy = curFrame.origin.y + curFrame.size.height / 2;
+    const scr = panel.screen || screen;
+    const vf = scr.visibleFrame;
+
+    const maxW = Math.max(300, vf.size.width - 24);
+    const maxH = Math.max(120, vf.size.height - 24);
+    const effScale = Math.min(sc, maxW / baseW, maxH / baseH);
+    currentScale = effScale;
+
+    const nextW = Math.ceil(baseW * effScale);
+    const nextH = Math.ceil(baseH * effScale);
+    let nx = Math.round(cx - nextW / 2);
+    let ny = Math.round(cy - nextH / 2);
+    nx = Math.max(vf.origin.x + 8, Math.min(vf.origin.x + vf.size.width - nextW - 8, nx));
+    ny = Math.max(vf.origin.y + 8, Math.min(vf.origin.y + vf.size.height - nextH - 8, ny));
+
+    webview.pageZoom = effScale;
+    webview.layer.cornerRadius = Math.round(14 * effScale);
+    panel.setFrameDisplay($.NSMakeRect(nx, ny, nextW, nextH), true);
+    webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
+  }
+
+  function copyCardAsPngImage() {
+    if (!webview) return;
+    // Hide hover toolbar cleanly before taking Retina snapshot so controls never appear in the copied image!
+    evalJs('window.__agPinCapturing && window.__agPinCapturing(true)');
+    const snapTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.05, false, () => {
+      const sc = $.WKSnapshotConfiguration.alloc.init;
+      webview.takeSnapshotWithConfigurationCompletionHandler(sc, (nsImg, _err) => {
+        evalJs('window.__agPinCapturing && window.__agPinCapturing(false)');
+        if (nsImg && !nsImg.isNil()) {
+          try {
+            const tiff = nsImg.TIFFRepresentation;
+            const bmp = $.NSBitmapImageRep.imageRepWithData(tiff);
+            const png = bmp.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+            const pb = $.NSPasteboard.generalPasteboard;
+            pb.clearContents;
+            if (png && !png.isNil()) {
+              pb.setDataForType(png, $.NSPasteboardTypePNG);
+            }
+            if (tiff && !tiff.isNil()) {
+              pb.setDataForType(tiff, $.NSPasteboardTypeTIFF);
+            }
+            evalJs('window.__agPinCopied && window.__agPinCopied()');
+          } catch (e) {}
+        }
+      });
+    });
+    void snapTimer;
+  }
+
   ObjC.registerSubclass({
-    name: 'AgPinMessageBridge',
+    name: 'AgPinController',
     superclass: 'NSObject',
     methods: {
+      'mouseEntered:': {
+        types: ['void', ['id']],
+        implementation: function () {
+          evalJs('window.__agPinHover && window.__agPinHover(true)');
+        },
+      },
+      'mouseExited:': {
+        types: ['void', ['id']],
+        implementation: function () {
+          evalJs('window.__agPinHover && window.__agPinHover(false)');
+        },
+      },
+      'copyImageMenuAction:': {
+        types: ['void', ['id']],
+        implementation: function () {
+          copyCardAsPngImage();
+        },
+      },
       'userContentController:didReceiveScriptMessage:': {
         types: ['void', ['id', 'id']],
         implementation: function (_ucc, msg) {
@@ -74,19 +162,46 @@ function run(argv) {
             return;
           }
           if (!cmdObj || !cmdObj.cmd) return;
+
           if (cmdObj.cmd === 'close') {
             $.NSApp.terminate($());
             return;
           }
-          if (cmdObj.cmd === 'copy') {
-            const pb = $.NSPasteboard.generalPasteboard;
-            pb.clearContents;
-            pb.setStringForType(String(cmdObj.text || ''), $.NSPasteboardTypeString);
+          if (cmdObj.cmd === 'copyImage') {
+            copyCardAsPngImage();
             return;
           }
-          if (cmdObj.cmd === 'opacity') {
-            const val = Math.max(0.45, Math.min(1.0, Number(cmdObj.value) || 1.0));
-            panel.alphaValue = val;
+          if (cmdObj.cmd === 'contextMenu') {
+            const menu = $.NSMenu.alloc.initWithTitle('');
+            const title = String(cmdObj.label || copyMenuTitle);
+            const item = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(title, 'copyImageMenuAction:', '');
+            item.target = controller;
+            menu.addItem(item);
+            const mouseLoc = $.NSEvent.mouseLocation;
+            const winLoc = panel.convertPointFromScreen(mouseLoc);
+            const viewLoc = webview.convertPointFromView(winLoc, $());
+            menu.popUpMenuPositioningItemAtLocationInView($(), viewLoc, webview);
+            return;
+          }
+          if (cmdObj.cmd === 'zoom') {
+            applyScale(cmdObj.scale);
+            return;
+          }
+          if (cmdObj.cmd === 'fitSize') {
+            const fitH = Math.max(76, Math.min(620, Number(cmdObj.height) || baseH));
+            const curFrame = panel.frame;
+            const topY = curFrame.origin.y + curFrame.size.height;
+            baseH = fitH;
+            const nextW = Math.ceil(baseW * currentScale);
+            const nextH = Math.ceil(baseH * currentScale);
+            const vf = (panel.screen || screen).visibleFrame;
+            const ny = Math.max(vf.origin.y + 12, Math.round(topY - nextH));
+            panel.setFrameDisplay($.NSMakeRect(curFrame.origin.x, ny, nextW, nextH), true);
+            webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
+            if (!shown) {
+              shown = true;
+              panel.orderFrontRegardless;
+            }
             return;
           }
           if (cmdObj.cmd === 'dragStart') {
@@ -110,20 +225,39 @@ function run(argv) {
     },
   });
 
+  const controller = $.AgPinController.alloc.init;
   const cfg = $.WKWebViewConfiguration.alloc.init;
   const ucc = $.WKUserContentController.alloc.init;
-  const bridge = $.AgPinMessageBridge.alloc.init;
-  ucc.addScriptMessageHandlerName(bridge, 'agPin');
+  ucc.addScriptMessageHandlerName(controller, 'agPin');
   cfg.userContentController = ucc;
 
-  const webview = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, width, height), cfg);
+  webview = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, baseW, baseH), cfg);
   webview.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
   webview.wantsLayer = true;
   webview.layer.cornerRadius = 14;
   webview.layer.masksToBounds = true;
-  webview.loadHTMLStringBaseURL(html, $());
 
+  // Native NSTrackingArea ensures top-right buttons ONLY appear while cursor is genuinely over the card
+  const trackOpts =
+    $.NSTrackingMouseEnteredAndExited | $.NSTrackingActiveAlways | $.NSTrackingInVisibleRect;
+  const trackArea = $.NSTrackingArea.alloc.initWithRectOptionsOwnerUserInfo(
+    $.NSZeroRect,
+    trackOpts,
+    controller,
+    $()
+  );
+  webview.addTrackingArea(trackArea);
+
+  webview.loadHTMLStringBaseURL(html, $());
   panel.contentView.addSubview(webview);
-  panel.orderFrontRegardless;
+
+  // Safety show timer in case fitSize arrives late (<120ms)
+  const showFallback = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.14, false, () => {
+    if (!shown) {
+      shown = true;
+      panel.orderFrontRegardless;
+    }
+  });
+  void showFallback;
   app.run;
 }
