@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.5.4 — 启用 npm OIDC 溯源自动发布 & 修复 Windows CI 原子写入压测阈值
+
+### 发布工程与跨平台 CI 加固
+- **启用 GitHub Actions OIDC Trusted Publishing（`--provenance`）**：首次通过 npm OIDC 无静态 Token 免密渠道完成官方发布并附带密码学构建溯源认证，同时激活 npm Trusted Publisher 配置。
+- **修复 `windows-latest` CI 压测偶发超时**：为 `tests/archive-and-stress.test.mjs` 中 500 次连续 `fsync + .bak + rename` 原子写入压测按平台放宽 Windows NTFS + Defender 实时扫描的时间预算（`win32` 90s / POSIX 保持 15s），使 Ubuntu / macOS / Windows 三平台 CI 全绿。
+
 ## v2.5.3 — 分屏模式下抽屉精准锚定在当前活跃分屏内并自适应宽高
 
 ### 问题修复与响应式适配
