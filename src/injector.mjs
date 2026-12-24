@@ -13,7 +13,7 @@ export const RPC_BINDING_NAME = '__agChatAnnotatorRpc';
 export const MAX_RPC_PAYLOAD_BYTES = 256 * 1024;
 export const MAX_MUTATIONS_PER_SEC = 60;
 export const MAX_CONTEXT_FRAMES = 64;
-export const CLIENT_VERSION = '2.3.2';
+export const CLIENT_VERSION = '2.4.0';
 const CLIENT_DIR = path.join(__dirname, 'client');
 const CLIENT_FILES = ['styles.css', 'anchor-engine.js', 'annotator-client.js'];
 const MUTATING_ACTIONS = new Set([
@@ -23,7 +23,9 @@ const MUTATING_ACTIONS = new Set([
   'applyStyleAll',
   'delete',
   'restore',
+  'restoreBatch',
   'clearResolved',
+  'clearByScope',
   'archiveConversation',
   'deleteConversation',
   'purgeDeletedConversations',
@@ -237,6 +239,26 @@ export function createInjector({
           data = res;
           mutatedConvId = res.state.conversationId;
           mutatedState = res.state;
+          break;
+        }
+        case 'clearByScope': {
+          const res = store.clearByScope(params);
+          data = res;
+          if (Array.isArray(res.updatedStates) && res.updatedStates.length > 0) {
+            for (const st of res.updatedStates) {
+              await broadcastState(st.conversationId, st, entry.targetId);
+            }
+          }
+          break;
+        }
+        case 'restoreBatch': {
+          const res = store.restoreBatch(params);
+          data = res;
+          if (Array.isArray(res.updatedStates) && res.updatedStates.length > 0) {
+            for (const st of res.updatedStates) {
+              await broadcastState(st.conversationId, st, entry.targetId);
+            }
+          }
           break;
         }
         case 'archiveConversation': {

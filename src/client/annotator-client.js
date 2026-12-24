@@ -111,6 +111,26 @@
       penPillTitle: '打开设置调整划词方式、颜色与笔刷',
       clearDoneBtn: (n) => `清空已完成 (${n})`,
       clearDoneTitle: '清空本会话已完成标记（可撤销）',
+      clearMenuBtn: '清空',
+      clearMenuTitle: '一键清空当前范围的高亮或评论（可撤销）',
+      clearScopeConv: '清空范围 · 本会话',
+      clearScopeProject: '清空范围 · 本项目（活跃会话）',
+      clearScopeAll: '清空范围 · 全部活跃会话',
+      clearScopeFilteredProj: '清空范围 · 当前筛选项目',
+      clearScopeFilteredConv: '清空范围 · 当前筛选会话',
+      clearHighlightsTitle: '一键清空高亮',
+      clearHighlightsDesc: '仅清空纯高亮，保留评论',
+      clearCommentsTitle: '一键清空评论',
+      clearCommentsDesc: '清空带评论的标记，保留纯高亮',
+      toastClearedHighlights: (scopeLabel, n, convs) =>
+        convs > 1 ? `已清空${scopeLabel} ${n} 条高亮（涉及 ${convs} 个会话）` : `已清空${scopeLabel} ${n} 条高亮`,
+      toastClearedComments: (scopeLabel, n, convs) =>
+        convs > 1 ? `已清空${scopeLabel} ${n} 条评论（涉及 ${convs} 个会话）` : `已清空${scopeLabel} ${n} 条评论`,
+      scopeNameConv: '本会话',
+      scopeNameProject: '本项目',
+      scopeNameAll: '全部活跃会话',
+      scopeNameFilteredProj: '当前项目',
+      scopeNameFilteredConv: '当前会话',
       tabAll: '全部',
       tabComments: '有评论',
       tabHighlights: '仅高亮',
@@ -297,6 +317,30 @@
       penPillTitle: 'Open settings for mode, color & brush',
       clearDoneBtn: (n) => `Clear done (${n})`,
       clearDoneTitle: 'Clear completed highlights in this chat (undoable)',
+      clearMenuBtn: 'Clear',
+      clearMenuTitle: 'Quick-clear highlights or comments in this scope (undoable)',
+      clearScopeConv: 'Scope · This chat',
+      clearScopeProject: 'Scope · This project (active)',
+      clearScopeAll: 'Scope · All active chats',
+      clearScopeFilteredProj: 'Scope · Filtered project',
+      clearScopeFilteredConv: 'Scope · Filtered chat',
+      clearHighlightsTitle: 'Clear highlights',
+      clearHighlightsDesc: 'Highlight-only marks; keeps comments',
+      clearCommentsTitle: 'Clear comments',
+      clearCommentsDesc: 'Marks with comments; keeps highlights',
+      toastClearedHighlights: (scopeLabel, n, convs) =>
+        convs > 1
+          ? `Cleared ${n} highlights in ${scopeLabel} (${convs} chats)`
+          : `Cleared ${n} ${n === 1 ? 'highlight' : 'highlights'} in ${scopeLabel}`,
+      toastClearedComments: (scopeLabel, n, convs) =>
+        convs > 1
+          ? `Cleared ${n} commented notes in ${scopeLabel} (${convs} chats)`
+          : `Cleared ${n} commented ${n === 1 ? 'note' : 'notes'} in ${scopeLabel}`,
+      scopeNameConv: 'this chat',
+      scopeNameProject: 'this project',
+      scopeNameAll: 'all active chats',
+      scopeNameFilteredProj: 'selected project',
+      scopeNameFilteredConv: 'selected chat',
       tabAll: 'All',
       tabComments: 'Notes',
       tabHighlights: 'Marks',
@@ -1348,10 +1392,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.3.2', latestVersion: BOOT.version || '2.3.2', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.4.0', latestVersion: BOOT.version || '2.4.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.3.2' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.4.0' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1522,6 +1566,96 @@
           saveAll(db);
           return { clearedCount: deleted.length, deleted, state: c };
         }
+        if (action === 'clearByScope') {
+          const cleanScope = params.scope === 'project' || params.scope === 'all' ? params.scope : 'conv';
+          const cleanKind = params.kind === 'comments' ? 'comments' : 'highlights';
+          const explicitCid = String(params.conversationId || '').trim();
+          const targetPid = String(params.projectId || '').trim();
+          const targetCids = [];
+          if (cleanScope === 'conv' || explicitCid) {
+            if (explicitCid && db[explicitCid]) targetCids.push(explicitCid);
+          } else {
+            for (const [cid, c] of Object.entries(db)) {
+              if (!c?.annotations?.length) continue;
+              if (!params.includeArchived && isRecArchived(c)) continue;
+              const cPid = c.projectId || '__unassigned__';
+              if (cleanScope === 'project') {
+                if (cPid !== (targetPid || '__unassigned__')) continue;
+              } else if (targetPid && cPid !== targetPid) {
+                continue;
+              }
+              targetCids.push(cid);
+            }
+          }
+          const snapshots = [];
+          const updatedStates = [];
+          let clearedCount = 0;
+          let clearedCommentCount = 0;
+          for (const cid of targetCids) {
+            const c = db[cid];
+            if (!c?.annotations?.length) continue;
+            const removed = [];
+            const kept = [];
+            for (const a of c.annotations) {
+              const hasCmt = (a.comments?.length || 0) > 0;
+              if (cleanKind === 'comments' ? hasCmt : !hasCmt) removed.push(a);
+              else kept.push(a);
+            }
+            if (removed.length === 0) continue;
+            snapshots.push({
+              conversationId: cid,
+              conversationTitle: c.conversationTitle || '',
+              projectId: c.projectId || '',
+              projectName: c.projectName || '',
+              archived: Boolean(c.archived),
+              hostStatus: c.hostStatus || 'active',
+              annotations: removed,
+            });
+            clearedCount += removed.length;
+            for (const a of removed) clearedCommentCount += a.comments?.length || 0;
+            c.annotations = kept;
+            c.updatedAt = now;
+            if (kept.length === 0) delete db[cid];
+            updatedStates.push({ ...c, annotations: kept });
+          }
+          saveAll(db);
+          return {
+            ok: true,
+            scope: cleanScope,
+            kind: cleanKind,
+            clearedCount,
+            clearedCommentCount,
+            affectedConversations: snapshots.length,
+            snapshots,
+            updatedStates,
+          };
+        }
+        if (action === 'restoreBatch') {
+          const updatedStates = [];
+          let restoredCount = 0;
+          for (const snap of Array.isArray(params.snapshots) ? params.snapshots : []) {
+            if (!snap?.conversationId || !Array.isArray(snap.annotations) || snap.annotations.length === 0) continue;
+            const c = ensureConv(db, snap.conversationId, snap.conversationTitle, snap.projectId, snap.projectName);
+            if (typeof snap.archived === 'boolean') c.archived = snap.archived;
+            if (snap.hostStatus) c.hostStatus = snap.hostStatus;
+            const ids = new Set(c.annotations.map((a) => a.id));
+            let added = 0;
+            for (const raw of snap.annotations) {
+              if (!raw || ids.has(raw.id) || c.annotations.length >= MAX_FB_PER_CONV) continue;
+              c.annotations.push(raw);
+              ids.add(raw.id);
+              added += 1;
+            }
+            if (added > 0) {
+              c.annotations.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+              c.updatedAt = now;
+              restoredCount += added;
+              updatedStates.push(c);
+            }
+          }
+          saveAll(db);
+          return { ok: true, restoredCount, affectedConversations: updatedStates.length, updatedStates };
+        }
         if (action === 'addComment') {
           const c = ensureConv(db, params.conversationId);
           const ann = c.annotations.find((a) => a.id === params.annotationId);
@@ -1589,6 +1723,8 @@
             const p = map.get(pid);
             const aCnt = c.annotations.length;
             const cCnt = c.annotations.reduce((s, a) => s + (a.comments?.length || 0), 0);
+            const cmtAnnCnt = c.annotations.filter((a) => (a.comments?.length || 0) > 0).length;
+            const hlOnlyCnt = aCnt - cmtAnnCnt;
             const uCnt = c.annotations.filter((a) => !a.resolved).length;
             p.annotationCount += aCnt;
             p.commentCount += cCnt;
@@ -1610,6 +1746,8 @@
               convArchived,
               annotationCount: aCnt,
               commentCount: cCnt,
+              commentedAnnotationCount: cmtAnnCnt,
+              highlightOnlyCount: hlOnlyCnt,
               unresolvedCount: uCnt,
               updatedAt: c.updatedAt || '',
             });
@@ -1706,6 +1844,7 @@
     let activeColorFilter = '';
     let searchQuery = '';
     let drawerSettingsOpen = false;
+    let clearMenuOpen = false;
     let archiveFoldOpen = false;
     let hubNavArchiveOpen = false;
     let projectsTree = { projects: [], totals: { annotationCount: 0, commentCount: 0, unresolvedCount: 0, conversationCount: 0 } };
@@ -1779,8 +1918,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.3.2',
-      latestVersion: BOOT.version || '2.3.2',
+      currentVersion: BOOT.version || '2.4.0',
+      latestVersion: BOOT.version || '2.4.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2064,7 +2203,7 @@
           box.remove();
           toastEl = null;
         }
-      }, hasUndo ? 6000 : 2400);
+      }, Number(opts.durationMs) || (hasUndo ? 6000 : 2400));
     }
 
     function clearHighlightBuckets() {
@@ -3739,6 +3878,164 @@
       });
     }
 
+    function getClearScopeInfo() {
+      const L = tr();
+      if (activeScope === 'conv') {
+        const hlCount = annotations.filter((a) => (a.comments?.length || 0) === 0).length;
+        const cmtCount = annotations.filter((a) => (a.comments?.length || 0) > 0).length;
+        return {
+          scopeHeader: L.clearScopeConv,
+          scopeName: L.scopeNameConv,
+          hlCount,
+          cmtCount,
+          rpcParams: { scope: 'conv', conversationId: currentConvId },
+        };
+      }
+
+      let hlCount = 0;
+      let cmtCount = 0;
+      const targetPid =
+        activeScope === 'project' ? selectedProjectId || currentProjectId || '__unassigned__' : selectedProjectId || '';
+
+      for (const p of projectsTree.projects || []) {
+        if (activeScope === 'project' && p.projectId !== targetPid) continue;
+        if (activeScope === 'all' && targetPid && p.projectId !== targetPid) continue;
+        for (const c of p.conversations || []) {
+          if (selectedConversationId) {
+            if (c.conversationId !== selectedConversationId) continue;
+          } else if (c.convArchived) {
+            continue;
+          }
+          const cmt = Number(c.commentedAnnotationCount || 0);
+          const hl =
+            typeof c.highlightOnlyCount === 'number'
+              ? c.highlightOnlyCount
+              : Math.max(0, Number(c.annotationCount || 0) - cmt);
+          hlCount += hl;
+          cmtCount += cmt;
+        }
+      }
+
+      if (selectedConversationId) {
+        return {
+          scopeHeader: L.clearScopeFilteredConv,
+          scopeName: L.scopeNameFilteredConv,
+          hlCount,
+          cmtCount,
+          rpcParams: { scope: activeScope, conversationId: selectedConversationId },
+        };
+      }
+      if (activeScope === 'project') {
+        return {
+          scopeHeader: L.clearScopeProject,
+          scopeName: L.scopeNameProject,
+          hlCount,
+          cmtCount,
+          rpcParams: { scope: 'project', projectId: targetPid },
+        };
+      }
+      if (targetPid) {
+        return {
+          scopeHeader: L.clearScopeFilteredProj,
+          scopeName: L.scopeNameFilteredProj,
+          hlCount,
+          cmtCount,
+          rpcParams: { scope: 'all', projectId: targetPid },
+        };
+      }
+      return {
+        scopeHeader: L.clearScopeAll,
+        scopeName: L.scopeNameAll,
+        hlCount,
+        cmtCount,
+        rpcParams: { scope: 'all' },
+      };
+    }
+
+    async function clearScopeWithUndo(kind) {
+      const cleanKind = kind === 'comments' ? 'comments' : 'highlights';
+      const info = getClearScopeInfo();
+      clearMenuOpen = false;
+      updateClearMenuDom();
+
+      const res = await rpc.call('clearByScope', { ...info.rpcParams, kind: cleanKind });
+      if (!res || !res.clearedCount) return;
+
+      for (const st of res.updatedStates || []) {
+        if (st?.conversationId) {
+          setAnnotationsForConv(st.conversationId, st.annotations || [], st);
+        }
+      }
+      closePopover();
+      clearHoverFocus();
+      reanchorAll(true);
+      renderFab();
+      await refreshOpenViews();
+
+      const snapshots = Array.isArray(res.snapshots) ? res.snapshots : [];
+      const L = tr();
+      const msg =
+        cleanKind === 'comments'
+          ? L.toastClearedComments(info.scopeName, res.clearedCount, res.affectedConversations || 1)
+          : L.toastClearedHighlights(info.scopeName, res.clearedCount, res.affectedConversations || 1);
+
+      showToast(msg, {
+        durationMs: 8000,
+        undoLabel: L.undo,
+        onUndo: async () => {
+          if (snapshots.length === 0) return;
+          const payloadSize = JSON.stringify(snapshots).length;
+          if (payloadSize <= 180_000) {
+            const restored = await rpc.call('restoreBatch', { snapshots });
+            for (const st of restored?.updatedStates || []) {
+              if (st?.conversationId) setAnnotationsForConv(st.conversationId, st.annotations || [], st);
+            }
+          } else {
+            // Chunked fallback for very large multi-conversation undo payloads
+            for (const snap of snapshots) {
+              const r = await rpc.call('restore', {
+                conversationId: snap.conversationId,
+                conversationTitle: snap.conversationTitle || '',
+                projectId: snap.projectId || '',
+                projectName: snap.projectName || '',
+                archived: snap.archived,
+                hostStatus: snap.hostStatus,
+                annotations: snap.annotations || [],
+              });
+              if (r?.state) setAnnotationsForConv(snap.conversationId, r.state.annotations || [], r.state);
+            }
+          }
+          reanchorAll(true);
+          renderFab();
+          await refreshOpenViews();
+          showToast(tr().toastRestoredN(res.clearedCount));
+        },
+      });
+    }
+
+    function updateClearMenuDom() {
+      const s = drawerSlots;
+      if (!s || !s.clearMenuBtn || !s.clearMenu) return;
+      const L = tr();
+      const info = getClearScopeInfo();
+      const total = info.hlCount + info.cmtCount;
+      s.clearMenuBtnLabel.textContent = L.clearMenuBtn;
+      s.clearMenuBtn.title = L.clearMenuTitle;
+      s.clearMenuBtn.disabled = total === 0;
+      if (total === 0) clearMenuOpen = false;
+      s.clearMenuBtn.setAttribute('aria-expanded', clearMenuOpen ? 'true' : 'false');
+      s.clearMenu.style.display = clearMenuOpen ? 'flex' : 'none';
+      s.clearMenuScope.textContent = info.scopeHeader;
+      s.clearHlTitle.textContent = L.clearHighlightsTitle;
+      s.clearHlDesc.textContent = L.clearHighlightsDesc;
+      s.clearHlCnt.textContent = String(info.hlCount);
+      s.clearHlItem.disabled = info.hlCount === 0;
+      s.clearCmtTitle.textContent = L.clearCommentsTitle;
+      s.clearCmtDesc.textContent = L.clearCommentsDesc;
+      s.clearCmtCnt.textContent = String(info.cmtCount);
+      s.clearCmtItem.disabled = info.cmtCount === 0;
+    }
+
     async function clearResolvedWithUndo() {
       const cid = currentConvId;
       const res = await rpc.call('clearResolved', { conversationId: cid });
@@ -4923,6 +5220,12 @@
       // Isolate pointer/mouse down from host window drag/focus listeners while preserving native input/select behavior
       drawer.addEventListener('mousedown', (ev) => ev.stopPropagation());
       drawer.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      drawer.addEventListener('click', (ev) => {
+        if (clearMenuOpen && !ev.target?.closest?.('.ag-ann-clear-wrap')) {
+          clearMenuOpen = false;
+          updateClearMenuDom();
+        }
+      });
 
       const head = el('div', { class: 'ag-ann-drawer-head' });
       const titleWrap = el('div', { class: 'ag-ann-drawer-title' });
@@ -4981,6 +5284,7 @@
         const sb = el('button', { type: 'button', class: 'ag-ann-scope-btn' }, sd.text);
         sb.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          clearMenuOpen = false;
           activeScope = sd.id;
           selectedConversationId = '';
           selectedProjectId = sd.id === 'project' ? currentProjectId || '__unassigned__' : '';
@@ -5024,7 +5328,59 @@
         ev.stopPropagation();
         clearResolvedWithUndo();
       });
-      subRight.append(archiveCurBtn, clearBtn);
+
+      // Persistent Quick-Clear Dropdown (一键清空高亮 / 一键清空评论 across 本会话 / 本项目 / 全部)
+      const clearWrap = el('div', { class: 'ag-ann-clear-wrap' });
+      const clearMenuBtn = el('button', {
+        type: 'button',
+        class: 'ag-ann-clear-menu-btn',
+        title: L.clearMenuTitle,
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+      });
+      const clearMenuBtnLabel = el('span', null, L.clearMenuBtn);
+      const clearCaret = el('span', { class: 'ag-ann-clear-caret', 'aria-hidden': 'true' }, '▾');
+      clearMenuBtn.append(svgIcon('trash', 12), clearMenuBtnLabel, clearCaret);
+      clearMenuBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (clearMenuBtn.disabled) return;
+        clearMenuOpen = !clearMenuOpen;
+        updateClearMenuDom();
+      });
+
+      const clearMenu = el('div', { class: 'ag-ann-clear-menu', role: 'menu' });
+      clearMenu.style.display = 'none';
+      const clearMenuScope = el('div', { class: 'ag-ann-menu-sec' }, L.clearScopeConv);
+
+      const clearHlItem = el('button', { type: 'button', class: 'ag-ann-clear-item', role: 'menuitem', 'data-kind': 'highlights' });
+      const clearHlCopy = el('div', { class: 'ag-ann-clear-item-copy' });
+      const clearHlTitle = el('span', { class: 'ag-ann-clear-item-title' }, L.clearHighlightsTitle);
+      const clearHlDesc = el('span', { class: 'ag-ann-clear-item-desc' }, L.clearHighlightsDesc);
+      clearHlCopy.append(clearHlTitle, clearHlDesc);
+      const clearHlCnt = el('span', { class: 'ag-ann-clear-item-cnt' }, '0');
+      clearHlItem.append(clearHlCopy, clearHlCnt);
+      clearHlItem.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (clearHlItem.disabled) return;
+        clearScopeWithUndo('highlights');
+      });
+
+      const clearCmtItem = el('button', { type: 'button', class: 'ag-ann-clear-item', role: 'menuitem', 'data-kind': 'comments' });
+      const clearCmtCopy = el('div', { class: 'ag-ann-clear-item-copy' });
+      const clearCmtTitle = el('span', { class: 'ag-ann-clear-item-title' }, L.clearCommentsTitle);
+      const clearCmtDesc = el('span', { class: 'ag-ann-clear-item-desc' }, L.clearCommentsDesc);
+      clearCmtCopy.append(clearCmtTitle, clearCmtDesc);
+      const clearCmtCnt = el('span', { class: 'ag-ann-clear-item-cnt' }, '0');
+      clearCmtItem.append(clearCmtCopy, clearCmtCnt);
+      clearCmtItem.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (clearCmtItem.disabled) return;
+        clearScopeWithUndo('comments');
+      });
+
+      clearMenu.append(clearMenuScope, clearHlItem, clearCmtItem);
+      clearWrap.append(clearMenuBtn, clearMenu);
+      subRight.append(archiveCurBtn, clearBtn, clearWrap);
       subbar.append(penPill, subRight);
 
       const tabs = el('div', { class: 'ag-ann-tabs', role: 'tablist' });
@@ -5227,7 +5583,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.3.2'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.4.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5267,7 +5623,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.3.2';
+              const ver = res.currentVersion || BOOT.version || '2.4.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5308,6 +5664,19 @@
         penLabel,
         archiveCurBtn,
         clearBtn,
+        clearWrap,
+        clearMenuBtn,
+        clearMenuBtnLabel,
+        clearMenu,
+        clearMenuScope,
+        clearHlItem,
+        clearHlTitle,
+        clearHlDesc,
+        clearHlCnt,
+        clearCmtItem,
+        clearCmtTitle,
+        clearCmtDesc,
+        clearCmtCnt,
         kindBtns,
         colorChips,
         colorChipLabels,
@@ -5392,7 +5761,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.3.2';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.4.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -5445,6 +5814,7 @@
       s.settingsBtn.setAttribute('data-active', drawerSettingsOpen ? '1' : '0');
 
       if (drawerSettingsOpen) {
+        clearMenuOpen = false;
         s.listView.style.display = 'none';
         s.settingsView.style.display = 'flex';
         updateSettingsInsideDrawer();
@@ -5531,6 +5901,7 @@
       } else {
         s.clearBtn.style.display = 'none';
       }
+      updateClearMenuDom();
 
       // Tabs & Color chips (in-place attribute update = ZERO jitter!)
       s.kindBtns.all.textContent = L.tabAll;
@@ -5591,6 +5962,7 @@
         updateDrawer();
         if (activeScope !== 'conv') refreshDrawerScopedAsync();
       } else if (drawerEl) {
+        clearMenuOpen = false;
         drawerEl.remove();
         drawerEl = null;
         drawerSlots = null;
@@ -6340,6 +6712,10 @@
         if (popoverEl && !popoverEl.contains(ev.target)) {
           closePopover();
         }
+        if (clearMenuOpen) {
+          clearMenuOpen = false;
+          updateClearMenuDom();
+        }
       }, true);
 
       // Capture-phase passive snapshot BEFORE target native Quote onClick runs,
@@ -6451,6 +6827,11 @@
 
       listen(doc, 'keydown', (ev) => {
         if (ev.key === 'Escape') {
+          if (clearMenuOpen) {
+            clearMenuOpen = false;
+            updateClearMenuDom();
+            return;
+          }
           if (hubOpen) {
             closeWideHub();
             return;
@@ -6660,7 +7041,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.3.2',
+      version: BOOT.version || '2.4.0',
       destroy,
       syncConversation,
       reanchorAll,

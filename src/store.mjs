@@ -894,6 +894,157 @@ export function createAnnotationStore({
     });
   }
 
+  function clearByScope({
+    scope = 'conv',
+    conversationId = '',
+    projectId = '',
+    kind = 'highlights',
+    includeArchived = false,
+  } = {}) {
+    const cleanScope = scope === 'project' || scope === 'all' ? scope : 'conv';
+    const cleanKind = kind === 'comments' ? 'comments' : 'highlights';
+    return withWriteLock(() => {
+      const targetCids = [];
+      const explicitCid = String(conversationId || '').trim();
+      if (cleanScope === 'conv' || explicitCid) {
+        if (explicitCid) targetCids.push(explicitCid);
+      } else {
+        const idx = readIndex();
+        const targetPid = String(projectId || '').trim();
+        for (const summary of Object.values(idx.conversations || {})) {
+          if (!summary || !summary.conversationId) continue;
+          if (!includeArchived && isConversationArchivedRecord(summary)) continue;
+          const sumPid = summary.projectId || '__unassigned__';
+          if (cleanScope === 'project') {
+            if (sumPid !== (targetPid || '__unassigned__')) continue;
+          } else if (targetPid && sumPid !== targetPid) {
+            continue;
+          }
+          targetCids.push(summary.conversationId);
+        }
+      }
+
+      const snapshots = [];
+      const updatedStates = [];
+      let clearedCount = 0;
+      let clearedCommentCount = 0;
+
+      for (const cid of targetCids) {
+        const conv = loadConversation(cid);
+        if (!conv.annotations || conv.annotations.length === 0) continue;
+        const removed = [];
+        const kept = [];
+        for (const a of conv.annotations) {
+          const hasComments = (a.comments?.length || 0) > 0;
+          const match = cleanKind === 'comments' ? hasComments : !hasComments;
+          if (match) removed.push(a);
+          else kept.push(a);
+        }
+        if (removed.length === 0) continue;
+
+        snapshots.push({
+          conversationId: conv.conversationId,
+          conversationTitle: conv.conversationTitle || '',
+          projectId: conv.projectId || '',
+          projectName: conv.projectName || '',
+          archived: Boolean(conv.archived),
+          hostStatus: normalizeHostStatus(conv.hostStatus, 'active'),
+          annotations: removed,
+        });
+        clearedCount += removed.length;
+        for (const a of removed) clearedCommentCount += a.comments?.length || 0;
+        conv.annotations = kept;
+        saveConversation(conv);
+        updatedStates.push(conv);
+      }
+
+      return {
+        ok: true,
+        scope: cleanScope,
+        kind: cleanKind,
+        clearedCount,
+        clearedCommentCount,
+        affectedConversations: snapshots.length,
+        snapshots,
+        updatedStates,
+      };
+    });
+  }
+
+  function restoreBatch({ snapshots = [] } = {}) {
+    if (!Array.isArray(snapshots) || snapshots.length === 0) {
+      return { ok: true, restoredCount: 0, affectedConversations: 0, updatedStates: [] };
+    }
+    return withWriteLock(() => {
+      const updatedStates = [];
+      let restoredCount = 0;
+      for (const snap of snapshots.slice(0, convLimit)) {
+        if (!snap || !snap.conversationId || !Array.isArray(snap.annotations) || snap.annotations.length === 0) continue;
+        const conv = loadConversation(snap.conversationId);
+        applyConvMetadata(conv, {
+          conversationTitle: snap.conversationTitle || '',
+          projectId: snap.projectId || '',
+          projectName: snap.projectName || '',
+        });
+        if (typeof snap.archived === 'boolean') {
+          conv.archived = snap.archived;
+          conv.archivedAt = snap.archived ? conv.archivedAt || new Date().toISOString() : null;
+        }
+        if (snap.hostStatus !== undefined) {
+          conv.hostStatus = normalizeHostStatus(snap.hostStatus, conv.hostStatus || 'active');
+        }
+        const existingIds = new Set(conv.annotations.map((a) => a.id));
+        let added = 0;
+        for (const raw of snap.annotations) {
+          if (!raw || typeof raw !== 'object') continue;
+          const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : makeId('ann');
+          if (existingIds.has(id)) continue;
+          if (conv.annotations.length >= perConvLimit) break;
+          const normAnchor = normalizeAnchor(raw.anchor);
+          const now = new Date().toISOString();
+          const comments = Array.isArray(raw.comments)
+            ? raw.comments
+                .filter((c) => c && typeof c.body === 'string' && c.body.trim())
+                .slice(0, MAX_COMMENTS_PER_ANN)
+                .map((c) => ({
+                  id: typeof c.id === 'string' && c.id.trim() ? c.id.trim() : makeId('cmt'),
+                  body: clipText(c.body.trim(), MAX_COMMENT_LEN),
+                  author: c.author === 'agent' ? 'agent' : 'user',
+                  createdAt: c.createdAt || now,
+                  updatedAt: c.updatedAt || now,
+                }))
+            : [];
+          const normStyle = normalizeStyle(raw.style, '');
+          conv.annotations.push({
+            id,
+            color: normalizeColor(raw.color),
+            ...(normStyle ? { style: normStyle } : {}),
+            anchor: normAnchor,
+            comments,
+            resolved: Boolean(raw.resolved),
+            ...(raw.source === 'quote' ? { source: 'quote' } : {}),
+            createdAt: raw.createdAt || now,
+            updatedAt: raw.updatedAt || now,
+          });
+          existingIds.add(id);
+          added += 1;
+        }
+        if (added > 0) {
+          conv.annotations.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+          saveConversation(conv);
+          restoredCount += added;
+          updatedStates.push(conv);
+        }
+      }
+      return {
+        ok: true,
+        restoredCount,
+        affectedConversations: updatedStates.length,
+        updatedStates,
+      };
+    });
+  }
+
   function clearResolved({ conversationId }) {
     return withWriteLock(() => {
       const conv = loadConversation(conversationId);
@@ -1138,6 +1289,11 @@ export function createAnnotationStore({
         convArchived,
         annotationCount: Number(c.annotationCount || 0),
         commentCount: Number(c.commentCount || 0),
+        commentedAnnotationCount: Number(c.commentedAnnotationCount || 0),
+        highlightOnlyCount:
+          typeof c.highlightOnlyCount === 'number'
+            ? c.highlightOnlyCount
+            : Math.max(0, Number(c.annotationCount || 0) - Number(c.commentedAnnotationCount || 0)),
         unresolvedCount: Number(c.unresolvedCount || 0),
         updatedAt: c.updatedAt || '',
       });
@@ -1395,6 +1551,8 @@ export function createAnnotationStore({
     applyStyleToAll,
     deleteAnnotation,
     clearResolved,
+    clearByScope,
+    restoreBatch,
     setConversationArchived,
     deleteConversation,
     syncHostStatuses,
