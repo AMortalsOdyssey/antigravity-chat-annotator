@@ -30,8 +30,8 @@
     "node": ">=22.0.0"
   },
   "bin": {
-    "antigravity-chat-annotator": "./bin/cli.mjs",
-    "chat-annotator": "./bin/cli.mjs"
+    "antigravity-chat-annotator": "bin/cli.mjs",
+    "chat-annotator": "bin/cli.mjs"
   },
   "files": [
     "plugin.json",
