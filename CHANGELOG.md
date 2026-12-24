@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.6.2 — 修复隐藏清空菜单残留 `role="menu"` 导致 Antigravity 侧栏会话无法拖拽分屏
+
+### 关键兼容性修复
+- **恢复 Antigravity 左侧会话拖拽分屏（左/右/上/下并排）**：
+  - 修复 `v2.4.0`（`1dc20ae`）引入的持久抽屉内 `ag-ann-clear-menu` 在隐藏（`display: none`）状态下仍保留 `role="menu"` 属性，触发 Antigravity 侧栏拖拽引擎（`Xee`）中 `document.querySelector('[role="menu"]')` 全局守卫从而拦截所有侧栏会话拖拽的问题。
+  - 改为仅在「清空 ▾」下拉菜单真正展开可见时动态挂接 `role="menu"`，收起菜单、切入设置页或关闭抽屉时立即移除，确保任何时候均不干扰宿主拖拽分屏。
+
 ## v2.6.1 — 聚合竖线条原生 `navigateTo(stepIndex)` 一步直达 & 左侧导航标记样式微调
 
 ### 精准跳转与视觉打磨

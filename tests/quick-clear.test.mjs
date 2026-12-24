@@ -191,9 +191,11 @@ test('Chromium E2E + visual QA: Drawer unified Quick-Clear dropdown across Chat 
       window.__agChatAnnotator.toggleDrawer(true);
       await new Promise(r => setTimeout(r, 120));
 
+      const noRoleMenuBeforeOpen = document.querySelector('[role="menu"]') === null;
       const clearTrigger = document.querySelector('.ag-ann-clear-menu-btn');
       clearTrigger.click();
       await new Promise(r => setTimeout(r, 60));
+      const hasRoleMenuWhileOpen = document.querySelector('[role="menu"]')?.classList?.contains('ag-ann-clear-menu') === true;
 
       ${
         interactiveRun
@@ -282,8 +284,15 @@ test('Chromium E2E + visual QA: Drawer unified Quick-Clear dropdown across Chat 
         dbAfterAllUndo['conv-a2'].annotations.length === 2 &&
         dbAfterAllUndo['conv-b1'].annotations.length === 2;
 
+      window.__agChatAnnotator.toggleDrawer(false);
+      await new Promise(r => setTimeout(r, 80));
+      const noRoleMenuAfterClose = document.querySelector('[role="menu"]') === null;
+
       document.title = 'V24_CLEAR_OK:' + JSON.stringify({
         errors,
+        noRoleMenuBeforeOpen,
+        hasRoleMenuWhileOpen,
+        noRoleMenuAfterClose,
         triggerHit,
         hlItemHit,
         cmtItemHit,
@@ -326,6 +335,9 @@ test('Chromium E2E + visual QA: Drawer unified Quick-Clear dropdown across Chat 
   assert.ok(m, 'v2.4 Quick Clear E2E report missing');
   const r = JSON.parse(m[1]);
   assert.deepEqual(r.errors, []);
+  assert.equal(r.noRoleMenuBeforeOpen, true, 'hidden clear menu must NOT leave [role="menu"] in DOM (blocks Antigravity sidebar drag-to-split)');
+  assert.equal(r.hasRoleMenuWhileOpen, true, 'visible clear menu must expose role="menu" for accessibility');
+  assert.equal(r.noRoleMenuAfterClose, true, 'closing drawer must remove [role="menu"] so sidebar drag-to-split stays unblocked');
   assert.equal(r.triggerHit, true);
   assert.equal(r.hlItemHit, true);
   assert.equal(r.cmtItemHit, true);

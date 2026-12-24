@@ -1463,10 +1463,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.1', latestVersion: BOOT.version || '2.6.1', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.2', latestVersion: BOOT.version || '2.6.2', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.1' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.2' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -2005,8 +2005,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.6.1',
-      latestVersion: BOOT.version || '2.6.1',
+      currentVersion: BOOT.version || '2.6.2',
+      latestVersion: BOOT.version || '2.6.2',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -4290,8 +4290,13 @@
       s.clearMenuBtn.title = L.clearMenuTitle;
       s.clearMenuBtn.disabled = total === 0;
       if (total === 0) clearMenuOpen = false;
-      s.clearMenuBtn.setAttribute('aria-expanded', clearMenuOpen ? 'true' : 'false');
-      s.clearMenu.style.display = clearMenuOpen ? 'flex' : 'none';
+      const menuVisible = Boolean(clearMenuOpen && drawerOpen && !drawerSettingsOpen);
+      s.clearMenuBtn.setAttribute('aria-expanded', menuVisible ? 'true' : 'false');
+      s.clearMenu.style.display = menuVisible ? 'flex' : 'none';
+      // Antigravity's sidebar drag-to-split engine (Xee) aborts whenever document.querySelector('[role="menu"]')
+      // matches ANY element (even display:none), so only attach role="menu" while actually visible!
+      if (menuVisible) s.clearMenu.setAttribute('role', 'menu');
+      else s.clearMenu.removeAttribute('role');
       s.clearMenuScope.textContent = info.scopeHeader;
       s.clearHlTitle.textContent = L.clearHighlightsTitle;
       s.clearHlDesc.textContent = L.clearHighlightsDesc;
@@ -6134,7 +6139,7 @@
         updateClearMenuDom();
       });
 
-      const clearMenu = el('div', { class: 'ag-ann-clear-menu', role: 'menu' });
+      const clearMenu = el('div', { class: 'ag-ann-clear-menu' });
       clearMenu.style.display = 'none';
       const clearMenuScope = el('div', { class: 'ag-ann-menu-sec' }, L.clearScopeConv);
 
@@ -6369,7 +6374,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.1'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.2'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -6409,7 +6414,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.6.1';
+              const ver = res.currentVersion || BOOT.version || '2.6.2';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -6547,7 +6552,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.1';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.2';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -6601,6 +6606,9 @@
 
       if (drawerSettingsOpen) {
         clearMenuOpen = false;
+        s.clearMenu.style.display = 'none';
+        s.clearMenu.removeAttribute('role');
+        s.clearMenuBtn.setAttribute('aria-expanded', 'false');
         s.listView.style.display = 'none';
         s.settingsView.style.display = 'flex';
         updateSettingsInsideDrawer();
@@ -6785,7 +6793,10 @@
         }
         if (fabEl) fabEl.setAttribute('data-drawer-open', '0');
         if (drawerEl) {
-          if (drawerSlots?.clearMenu) drawerSlots.clearMenu.style.display = 'none';
+          if (drawerSlots?.clearMenu) {
+            drawerSlots.clearMenu.style.display = 'none';
+            drawerSlots.clearMenu.removeAttribute('role');
+          }
           if (drawerSlots?.clearMenuBtn) drawerSlots.clearMenuBtn.setAttribute('aria-expanded', 'false');
           drawerEl.setAttribute('data-settled', '0');
           drawerEl.setAttribute('data-open', '0');
@@ -7911,7 +7922,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.6.1',
+      version: BOOT.version || '2.6.2',
       destroy,
       syncConversation,
       reanchorAll,
