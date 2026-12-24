@@ -601,26 +601,16 @@ export function createDesktopPinManager({
         html,
       });
       const child = spawnImpl('osascript', ['-l', 'JavaScript', MACOS_JXA_PATH, payloadFile], {
-        stdio: ['ignore', 'ignore', 'pipe'],
+        stdio: 'ignore',
         detached: true,
       });
-      let errBuf = '';
-      child.stderr?.on?.('data', (chunk) => {
-        if (errBuf.length < 1024) errBuf += String(chunk || '');
-      });
-      const detachErr = setTimeout(() => {
-        try {
-          child.stderr?.destroy?.();
-        } catch {}
-      }, 3000);
-      detachErr.unref?.();
       child.unref?.();
       activePins.set(pinId, { child, createdAt: Date.now() });
-      child.on?.('exit', (code) => {
-        clearTimeout(detachErr);
+      log(`[chat-annotator] desktop pin spawned (id=${pinId}, pid=${child.pid || '?'}, size=${winW}x${winH})`);
+      child.on?.('exit', (code, signal) => {
         activePins.delete(pinId);
-        if (code && code !== 0 && errBuf.trim()) {
-          log(`[chat-annotator] macOS desktop pin exited (${code}): ${errBuf.trim()}`);
+        if ((code && code !== 0) || (signal && signal !== 'SIGTERM')) {
+          log(`[chat-annotator] macOS desktop pin exited (id=${pinId}, code=${code}, signal=${signal})`);
         }
       });
       child.on?.('error', (err) => {

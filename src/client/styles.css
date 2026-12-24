@@ -1311,6 +1311,12 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   z-index: 9989;
   animation: ag-ann-pop 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.ag-ann-quick-mark svg,
+.ag-ann-quick-pin svg,
+.ag-ann-quick-del svg,
+.ag-ann-icon-btn svg {
+  pointer-events: none;
+}
 .ag-ann-quick-mark,
 .ag-ann-quick-pin,
 .ag-ann-quick-del {

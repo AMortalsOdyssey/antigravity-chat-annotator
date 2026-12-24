@@ -1348,10 +1348,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.3.1', latestVersion: BOOT.version || '2.3.1', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.3.2', latestVersion: BOOT.version || '2.3.2', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.3.1' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.3.2' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1758,6 +1758,8 @@
     let quickPinAction = null;
     let quickMarkAction = null;
     let quickDelAction = null;
+    let popPinAction = null;
+    let lastPinDebug = null;
     let paintLayerVisible = false;
     let marginLayerHasBadges = false;
     let lastFabPosKey = '';
@@ -1777,8 +1779,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.3.1',
-      latestVersion: BOOT.version || '2.3.1',
+      currentVersion: BOOT.version || '2.3.2',
+      latestVersion: BOOT.version || '2.3.2',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2867,6 +2869,7 @@
     }
 
     function closePopover() {
+      popPinAction = null;
       if (popoverEl) {
         popoverEl.remove();
         popoverEl = null;
@@ -3259,13 +3262,16 @@
 
     async function pinRangeToDesktop({ range, convEl, exact, color, comment = '', conversationTitle = '' }) {
       const L = tr();
+      lastPinDebug = { ts: Date.now(), stage: 'start', exactLen: String(exact || '').length };
       // Instant vector extraction (<2ms): ZERO Page.captureScreenshot flash, ZERO half-cut letters!
       let blocks = [];
       let sz = { width: 460, height: 150, screenX: null, screenY: null, anchorX: 60, anchorY: 80 };
       try {
         blocks = extractPinBlocksFromRange(range, convEl);
         sz = computePinCardSize(range, convEl, blocks);
-      } catch {}
+      } catch (e) {
+        lastPinDebug.extractErr = String(e?.message || e);
+      }
       closeToolbar();
       closePopover();
       clearHoverFocus();
@@ -3284,6 +3290,7 @@
           lang: langCode(),
           conversationTitle: conversationTitle || getConversationTitle(),
         });
+        lastPinDebug = { ...lastPinDebug, stage: 'rpc-done', ok: Boolean(res?.ok), mode: res?.mode, pinId: res?.pinId, err: res?.error || null };
         if (res?.mode === 'inpage-fallback') {
           mountInPageFallbackPin(res.payload || { blocks, text: exact, comment, color, width: sz.width }, sz);
           showToast(L.toastPinnedInPage);
@@ -3293,6 +3300,7 @@
           showToast(L.toastPinFail(res?.error || 'unknown'));
         }
       } catch (err) {
+        lastPinDebug = { ...lastPinDebug, stage: 'rpc-throw', err: String(err?.message || err) };
         showToast(L.toastPinFail(err?.message || err));
       }
     }
@@ -4083,9 +4091,13 @@
       });
       acts.appendChild(sendBtn);
 
-      const pinPopBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.pinToDesktop });
+      const pinPopBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn ag-ann-pop-pin', title: L.pinToDesktop });
       pinPopBtn.appendChild(svgIcon('pin', 13));
-      pinPopBtn.addEventListener('click', async () => {
+      let popPinFired = false;
+      const runPopPin = async () => {
+        if (popPinFired) return;
+        popPinFired = true;
+        quickActionGuardUntil = Date.now() + 450;
         const entry =
           findPaneForConvId(targetCid)?.resolvedEntries?.find((e) => e.annotation.id === liveAnn.id) ||
           allResolvedEntries.find((e) => e.annotation.id === liveAnn.id);
@@ -4097,6 +4109,22 @@
           color: liveAnn.color,
           comment: cmtText,
         });
+      };
+      popPinAction = runPopPin;
+      pinPopBtn.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        runPopPin();
+      });
+      pinPopBtn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      });
+      pinPopBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        runPopPin();
       });
       acts.appendChild(pinPopBtn);
 
@@ -5199,7 +5227,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.3.1'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.3.2'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5239,7 +5267,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.3.1';
+              const ver = res.currentVersion || BOOT.version || '2.3.2';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5364,7 +5392,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.3.1';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.3.2';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -6030,6 +6058,8 @@
           projectId: proj.projectId,
           projectName: proj.projectName,
           resolvedEntries: prev && prev.conversationId === cid ? prev.resolvedEntries : [],
+          lastFullReanchorTs: prev && prev.conversationId === cid ? prev.lastFullReanchorTs || 0 : 0,
+          lastChildCount: prev && prev.conversationId === cid ? prev.lastChildCount ?? -1 : -1,
         };
       });
 
@@ -6271,22 +6301,27 @@
         return true;
       };
 
+      const handleQuickBadgeDown = (ev) => {
+        const quickTarget = ev.target?.closest?.('.ag-ann-quick-pin, .ag-ann-quick-mark, .ag-ann-quick-del, .ag-ann-pop-pin');
+        if (!quickTarget || (ev.button !== 0 && ev.button !== undefined)) return false;
+        quickActionGuardUntil = Date.now() + 450;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (quickTarget.classList.contains('ag-ann-quick-pin') && typeof quickPinAction === 'function') {
+          quickPinAction();
+        } else if (quickTarget.classList.contains('ag-ann-quick-mark') && typeof quickMarkAction === 'function') {
+          quickMarkAction();
+        } else if (quickTarget.classList.contains('ag-ann-quick-del') && typeof quickDelAction === 'function') {
+          quickDelAction();
+        } else if (quickTarget.classList.contains('ag-ann-pop-pin') && typeof popPinAction === 'function') {
+          popPinAction();
+        }
+        return true;
+      };
+
       listen(win, 'pointerdown', (ev) => {
         // Intercept our floating quick badges at window-capture BEFORE host's 16 capture listeners can collapse selection!
-        const quickTarget = ev.target?.closest?.('.ag-ann-quick-pin, .ag-ann-quick-mark, .ag-ann-quick-del');
-        if (quickTarget && ev.button === 0) {
-          quickActionGuardUntil = Date.now() + 450;
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (quickTarget.classList.contains('ag-ann-quick-pin') && typeof quickPinAction === 'function') {
-            quickPinAction();
-          } else if (quickTarget.classList.contains('ag-ann-quick-mark') && typeof quickMarkAction === 'function') {
-            quickMarkAction();
-          } else if (quickTarget.classList.contains('ag-ann-quick-del') && typeof quickDelAction === 'function') {
-            quickDelAction();
-          }
-          return;
-        }
+        if (handleQuickBadgeDown(ev)) return;
         if (onNativeActionEvent(ev)) return;
         if (!ev.target?.closest?.(`#${PORTAL_ID}`)) {
           const pane = findPaneForNode(ev.target);
@@ -6295,6 +6330,7 @@
       }, true);
 
       listen(win, 'mousedown', (ev) => {
+        if (handleQuickBadgeDown(ev)) return;
         if (onNativeActionEvent(ev)) return;
         if (ev.target?.closest?.(`#${PORTAL_ID}`)) return;
         const pane = findPaneForNode(ev.target);
@@ -6624,7 +6660,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.3.1',
+      version: BOOT.version || '2.3.2',
       destroy,
       syncConversation,
       reanchorAll,
@@ -6652,6 +6688,7 @@
         activeKind,
         activeHoverId,
         lastCancelReason,
+        lastPinDebug,
         language: langCode(),
         settings: { ...settings },
       }),

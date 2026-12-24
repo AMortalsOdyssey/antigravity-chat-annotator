@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.3.2 — 修复同步轮询清空重锚冷却、消除 `stderr` 管道 SIGPIPE 隐患与全路径图钉点击加固
+- **彻底封死重锚空转漏洞**：修复 `syncConversation()` 每 2.5 秒重建窗格元数据对象时漏拷贝 `lastFullReanchorTs` 与 `lastChildCount`、导致未匹配标注仍每 2.5 秒重锚一次的回归，现长驻运行 `reanchorRuns` 恒定维持在 `1`。
+- **消除 `osascript` 偶发无反应与 `SIGPIPE` 隐患**：
+  - `src/native/pin-macos.jxa` 恢复同步 `panel.orderFrontRegardless`，避免 macOS `WKWebView` 在离屏 `NSPanel` 上延迟执行 JS / `fitSize` 导致窗口迟迟不显现。
+  - `src/desktop-pin.mjs` 恢复 `stdio: 'ignore'` 消除 3 秒关闭 `stderr` 管道可能触发 `SIGPIPE` 杀进程的风险，并在 `daemon.log` 记录置顶拉起与异常退出事件。
+  - 为划词图钉按钮（`.ag-ann-quick-pin`）与已有高亮弹层图钉按钮（`.ag-ann-pop-pin`）补齐 `svg { pointer-events: none }`、`window` 捕获期 `pointerdown + mousedown` 双保险与客户端 `lastPinDebug` 诊断轨迹。
+
 ## v2.3.1 — 页面流畅度大幅优化、修复悬停 `×` 删除失效与遮挡选区、根治图钉点击无响应与多屏层级
 - **彻底解决页面卡顿与掉帧**：
   - 修复未匹配/折叠/滚动出屏标注导致的无限重锚死循环（此前每次微弱 DOM 变动均触发全量 3.5 万字 TreeWalker 扫描与全页样式重算，实测 26 分钟内累计高达 1,612 次；现增加结构变化检测与 2.5s 冷却门控，且高亮集合未变化时跳过 `CSS.highlights` 写入）。

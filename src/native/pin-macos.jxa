@@ -278,15 +278,11 @@ function run(argv) {
 
   webview.loadHTMLStringBaseURL(html, $());
   panel.contentView.addSubview(webview);
+  // Order front immediately so macOS WKWebView never defers rendering or fitSize on an offscreen panel!
+  shown = true;
+  panel.orderFrontRegardless;
 
-  // Safety show timer in case fitSize arrives late (<140ms)
-  const showFallback = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.14, false, () => {
-    if (!shown) {
-      shown = true;
-      panel.orderFrontRegardless;
-    }
-  });
-  // Retain ObjC delegates, timers, and views explicitly so JavaScriptCore GC never collects them during app.run
-  globalThis.__agPinKeepAlive = { panel, webview, controller, trackArea, ucc, cfg, showFallback };
+  // Retain ObjC delegates and views explicitly so JavaScriptCore GC never collects them during app.run
+  globalThis.__agPinKeepAlive = { panel, webview, controller, trackArea, ucc, cfg };
   app.run;
 }
