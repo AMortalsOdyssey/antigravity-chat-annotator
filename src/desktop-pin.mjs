@@ -449,6 +449,14 @@ export function buildPinCardHtml(rawPayload = {}) {
     btnCopy.textContent = L.copied;
     setTimeout(() => { btnCopy.textContent = L.copyImg; }, 1100);
   };
+  // Double-rAF paint handshake so native macOS double-buffer cover only hides AFTER WebKit finishes vector paint (ZERO flash!)
+  window.__agPinNotifyPainted = function (seq) {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        postHost({ cmd: 'zoomPainted', seq });
+      });
+    });
+  };
 
   // Fallback JS hover listeners (for non-macOS / Chromium preview)
   shell.addEventListener('pointerenter', () => shell.classList.add('is-hovered'));

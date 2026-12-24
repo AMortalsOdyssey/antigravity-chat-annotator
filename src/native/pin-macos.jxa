@@ -1,7 +1,7 @@
 // Native macOS Always-On-Top Vector Floating Pin Panel (NSPanel + WKWebView).
 // Features:
 // - Liquid-smooth ~83fps GPU CATransform3D exponential zoom glide during wheel scroll +
-//   automatic razor-sharp WKWebView.pageZoom vector re-rasterization on settle (60%-240%, zero step jump).
+//   ZERO-FLASH double-buffered WKWebView.pageZoom vector commit on settle (60%-240%).
 // - Strict hover-only toolbar via native NSTrackingArea (active even when other apps are focused).
 // - Clean native right-click NSMenu with ONLY "复制图片 / Copy Image" (zero Safari Reload).
 // - Retina PNG image copy via WKWebView.takeSnapshotWithConfigurationCompletionHandler -> NSPasteboard.
@@ -44,6 +44,7 @@ function run(argv) {
   let targetScale = 1.0;
   let zoomAnchorCX = null;
   let zoomAnchorCY = null;
+  let zoomCommitSeq = 0;
   let rendered = false;
   let terminating = false;
   let missedHeartbeats = 0;
@@ -121,6 +122,7 @@ function run(argv) {
   }
 
   let webview = null;
+  let coverLayer = null;
   let dragStartMouse = null;
   let dragStartOrigin = null;
   let startupTimer = null;
@@ -128,12 +130,31 @@ function run(argv) {
   let activeSnapTimer = null;
   let zoomAnimTimer = null;
   let zoomCommitTimer = null;
+  let coverFallbackTimer = null;
 
   function syncKeepAliveTimers() {
     if (!globalThis.__agPinKeepAlive) return;
     globalThis.__agPinKeepAlive.activeSnapTimer = activeSnapTimer;
     globalThis.__agPinKeepAlive.zoomAnimTimer = zoomAnimTimer;
     globalThis.__agPinKeepAlive.zoomCommitTimer = zoomCommitTimer;
+    globalThis.__agPinKeepAlive.coverFallbackTimer = coverFallbackTimer;
+  }
+
+  function hideCoverNow() {
+    try {
+      if (coverFallbackTimer) {
+        coverFallbackTimer.invalidate;
+        coverFallbackTimer = null;
+      }
+    } catch (e) {}
+    if (coverLayer && !coverLayer.isHidden) {
+      $.CATransaction.begin;
+      $.CATransaction.setDisableActions(true);
+      coverLayer.hidden = true;
+      coverLayer.contents = $();
+      $.CATransaction.commit;
+    }
+    syncKeepAliveTimers();
   }
 
   function stopZoomTimers() {
@@ -161,6 +182,7 @@ function run(argv) {
       panel.orderOut($());
     } catch (e) {}
     stopZoomTimers();
+    hideCoverNow();
     try {
       if (startupTimer) startupTimer.invalidate;
     } catch (e) {}
@@ -201,8 +223,8 @@ function run(argv) {
   function renderGpuZoomFrame(sc) {
     if (!webview || terminating) return;
     const vf = getActiveScreen().visibleFrame;
-    const nextW = Math.max(180, Math.round(baseW * sc));
-    const nextH = Math.max(46, Math.round(baseH * sc));
+    const nextW = Math.max(180, Math.ceil(baseW * sc));
+    const nextH = Math.max(46, Math.ceil(baseH * sc));
     const cx = zoomAnchorCX !== null ? zoomAnchorCX : panel.frame.origin.x + panel.frame.size.width / 2;
     const cy = zoomAnchorCY !== null ? zoomAnchorCY : panel.frame.origin.y + panel.frame.size.height / 2;
     let nx = Math.round(cx - nextW / 2);
@@ -223,20 +245,16 @@ function run(argv) {
       webview.layer.position = $.CGPointMake(nextW / 2, nextH / 2);
       webview.layer.transform = $.CATransform3DMakeScale(sx, sy, 1.0);
     }
+    if (coverLayer && !coverLayer.isHidden) {
+      coverLayer.frame = $.CGRectMake(0, 0, nextW, nextH);
+    }
     $.CATransaction.commit;
   }
 
-  function commitVectorZoomNow() {
+  function applyVectorPageZoomBehindCover(sc, snapImg, seq) {
     if (!webview || terminating) return;
-    try {
-      if (zoomCommitTimer) {
-        zoomCommitTimer.invalidate;
-        zoomCommitTimer = null;
-      }
-    } catch (e) {}
-    const sc = clampScaleForScreen(visualScale);
-    const nextW = Math.max(180, Math.round(baseW * sc));
-    const nextH = Math.max(46, Math.round(baseH * sc));
+    const nextW = Math.max(180, Math.ceil(baseW * sc));
+    const nextH = Math.max(46, Math.ceil(baseH * sc));
     const curFrame = panel.frame;
     committedScale = sc;
     committedW = nextW;
@@ -244,6 +262,12 @@ function run(argv) {
 
     $.CATransaction.begin;
     $.CATransaction.setDisableActions(true);
+    if (coverLayer && snapImg && !snapImg.isNil()) {
+      coverLayer.contentsScale = panel.backingScaleFactor || 2.0;
+      coverLayer.contents = snapImg;
+      coverLayer.frame = $.CGRectMake(0, 0, nextW, nextH);
+      coverLayer.hidden = false;
+    }
     if (panel.contentView.layer && !panel.contentView.layer.isNil()) {
       panel.contentView.layer.cornerRadius = Math.round(14 * sc);
     }
@@ -256,12 +280,55 @@ function run(argv) {
     webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
     webview.pageZoom = committedScale;
     $.CATransaction.commit;
+
     zoomAnchorCX = null;
     zoomAnchorCY = null;
+
+    if (coverLayer && !coverLayer.isHidden) {
+      // Wait for WebKit to genuinely paint 2 full frames at the new pageZoom before revealing it -> ZERO FLASH!
+      evalJs('window.__agPinNotifyPainted && window.__agPinNotifyPainted(' + seq + ')');
+      try {
+        if (coverFallbackTimer) coverFallbackTimer.invalidate;
+      } catch (e) {}
+      coverFallbackTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.14, false, () => {
+        coverFallbackTimer = null;
+        if (seq === zoomCommitSeq) hideCoverNow();
+      });
+      syncKeepAliveTimers();
+    }
+  }
+
+  function commitVectorZoomNow(syncImmediate = false) {
+    if (!webview || terminating) return;
+    try {
+      if (zoomCommitTimer) {
+        zoomCommitTimer.invalidate;
+        zoomCommitTimer = null;
+      }
+    } catch (e) {}
+    const sc = clampScaleForScreen(visualScale);
+    if (Math.abs(sc - committedScale) < 0.001 && Math.ceil(baseW * sc) === committedW && Math.ceil(baseH * sc) === committedH) {
+      zoomAnchorCX = null;
+      zoomAnchorCY = null;
+      syncKeepAliveTimers();
+      return;
+    }
+    const seq = ++zoomCommitSeq;
+    if (syncImmediate || !coverLayer) {
+      hideCoverNow();
+      applyVectorPageZoomBehindCover(sc, null, seq);
+      return;
+    }
+    // Capture current rendered frame BEFORE changing pageZoom/transform so coverLayer holds pixel-identical pixels during WebKit IPC!
+    const snapCfg = $.WKSnapshotConfiguration.alloc.init;
+    webview.takeSnapshotWithConfigurationCompletionHandler(snapCfg, (snapImg, _err) => {
+      if (terminating || seq !== zoomCommitSeq || zoomAnimTimer) return;
+      applyVectorPageZoomBehindCover(sc, snapImg, seq);
+    });
     syncKeepAliveTimers();
   }
 
-  function scheduleVectorCommit(delaySec = 0.075) {
+  function scheduleVectorCommit(delaySec = 0.085) {
     try {
       if (zoomCommitTimer) {
         zoomCommitTimer.invalidate;
@@ -271,7 +338,7 @@ function run(argv) {
     zoomCommitTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(delaySec, false, () => {
       zoomCommitTimer = null;
       if (!zoomAnimTimer) {
-        commitVectorZoomNow();
+        commitVectorZoomNow(false);
       }
     });
     syncKeepAliveTimers();
@@ -280,13 +347,14 @@ function run(argv) {
   function applyScale(nextScale) {
     if (!webview || terminating) return;
     const clamped = clampScaleForScreen(nextScale);
+    // Cancel any in-flight snapshot commit so continuous scrolling stays pure GPU with zero interruption
+    zoomCommitSeq += 1;
     if (zoomAnchorCX === null || zoomAnchorCY === null) {
       const cf = panel.frame;
       zoomAnchorCX = cf.origin.x + cf.size.width / 2;
       zoomAnchorCY = cf.origin.y + cf.size.height / 2;
     }
     targetScale = clamped;
-    // Cancel pending vector commit while user is actively scrolling so ZERO WebKit relayout interrupts motion
     try {
       if (zoomCommitTimer) {
         zoomCommitTimer.invalidate;
@@ -310,7 +378,7 @@ function run(argv) {
           } catch (e) {}
           zoomAnimTimer = null;
           syncKeepAliveTimers();
-          scheduleVectorCommit(0.075);
+          scheduleVectorCommit(0.085);
           return;
         }
         visualScale += diff * 0.24;
@@ -327,7 +395,9 @@ function run(argv) {
       stopZoomTimers();
       visualScale = targetScale;
       renderGpuZoomFrame(visualScale);
-      commitVectorZoomNow();
+      commitVectorZoomNow(true);
+    } else {
+      hideCoverNow();
     }
     // Hide hover toolbar cleanly before taking Retina snapshot so controls never appear in the copied image!
     evalJs('window.__agPinCapturing && window.__agPinCapturing(true)');
@@ -424,6 +494,12 @@ function run(argv) {
             copyCardAsPngImage();
             return;
           }
+          if (cmdObj.cmd === 'zoomPainted') {
+            if (Number(cmdObj.seq) === zoomCommitSeq) {
+              hideCoverNow();
+            }
+            return;
+          }
           if (cmdObj.cmd === 'contextMenu') {
             const menu = $.NSMenu.alloc.initWithTitle('');
             const title = String(cmdObj.label || copyMenuTitle);
@@ -445,8 +521,8 @@ function run(argv) {
             const curFrame = panel.frame;
             const topY = curFrame.origin.y + curFrame.size.height;
             baseH = fitH;
-            const nextW = Math.round(baseW * committedScale);
-            const nextH = Math.round(baseH * committedScale);
+            const nextW = Math.ceil(baseW * committedScale);
+            const nextH = Math.ceil(baseH * committedScale);
             committedW = nextW;
             committedH = nextH;
             const vf = getActiveScreen().visibleFrame;
@@ -455,6 +531,7 @@ function run(argv) {
             $.CATransaction.setDisableActions(true);
             panel.setFrameDisplay($.NSMakeRect(curFrame.origin.x, ny, nextW, nextH), true);
             webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
+            if (coverLayer) coverLayer.frame = $.CGRectMake(0, 0, nextW, nextH);
             $.CATransaction.commit;
             if (!rendered) {
               rendered = true;
@@ -475,7 +552,7 @@ function run(argv) {
               stopZoomTimers();
               visualScale = targetScale;
               renderGpuZoomFrame(visualScale);
-              commitVectorZoomNow();
+              commitVectorZoomNow(false);
             }
             dragStartMouse = $.NSEvent.mouseLocation;
             dragStartOrigin = panel.frame.origin;
@@ -508,6 +585,13 @@ function run(argv) {
   webview.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
   webview.wantsLayer = true;
 
+  // Pure CoreAnimation double-buffer cover layer (100% click/wheel/hover transparent, zero NSView overhead)
+  coverLayer = $.CALayer.layer;
+  coverLayer.frame = $.CGRectMake(0, 0, baseW, baseH);
+  coverLayer.contentsGravity = $.kCAGravityResize;
+  coverLayer.zPosition = 999;
+  coverLayer.hidden = true;
+
   // Native NSTrackingArea ensures top-right buttons ONLY appear while cursor is genuinely over the card
   const trackOpts =
     $.NSTrackingMouseEnteredAndExited | $.NSTrackingActiveAlways | $.NSTrackingInVisibleRect;
@@ -521,6 +605,9 @@ function run(argv) {
 
   webview.loadHTMLStringBaseURL(html, $());
   panel.contentView.addSubview(webview);
+  if (panel.contentView.layer && !panel.contentView.layer.isNil()) {
+    panel.contentView.layer.addSublayer(coverLayer);
+  }
   // Order front with alpha=0.01 & ignoresMouseEvents=true so WebKit renders immediately with ZERO risk of invisible mouse blocking!
   panel.orderFrontRegardless;
 
@@ -563,6 +650,7 @@ function run(argv) {
   globalThis.__agPinKeepAlive = {
     panel,
     webview,
+    coverLayer,
     controller,
     trackArea,
     ucc,
@@ -572,6 +660,7 @@ function run(argv) {
     activeSnapTimer,
     zoomAnimTimer,
     zoomCommitTimer,
+    coverFallbackTimer,
   };
   app.run;
 }

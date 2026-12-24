@@ -166,6 +166,7 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
   assert.ok(!jxaSrc.includes('representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $())'), 'must not pass nil $() to representationUsingTypeProperties');
   assert.ok(!jxaSrc.includes('evaluateJavaScriptCompletionHandler(code, $())'), 'must pass a real JS callback to evaluateJavaScriptCompletionHandler in JXA');
   assert.ok(jxaSrc.includes('CATransform3DMakeScale') && jxaSrc.includes('commitVectorZoomNow'), 'pin-macos.jxa must use smooth GPU CATransform3D glide + crisp vector pageZoom settle');
+  assert.ok(jxaSrc.includes('coverLayer = $.CALayer.layer') && html.includes('__agPinNotifyPainted'), 'macOS vector settle must use double-buffered CALayer cover + double-rAF zoomPainted handshake for zero flash');
   assert.ok(html.includes('Math.exp(step)'), 'wheel zoom must use smooth multiplicative exponential curve');
 });
 

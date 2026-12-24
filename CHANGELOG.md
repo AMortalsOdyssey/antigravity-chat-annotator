@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.5.2 — 消除 macOS 桌面置顶缩放结束时的单帧闪烁（双缓冲遮罩 + 双 rAF 提交）
+
+### 视觉无闪烁优化
+- **双缓冲零闪烁矢量提交（`pin-macos.jxa` + `desktop-pin.mjs`）**：
+  - 修复 `v2.5.1` 在滚轮停稳后从 GPU `CATransform3D` 切换为 `WKWebView.pageZoom` 时，因 WebKit 跨进程重绘存在 `~20ms` 异步窗口而出现的单帧闪烁。
+  - 新增纯 CoreAnimation `CALayer` 双缓冲遮罩层（100% 鼠标/滚轮透明、零额外视图开销）：提交 `pageZoom` 前先截取当前画面覆于顶层，在遮罩背后完成 `transform` 复位与 `pageZoom` 矢量重绘，待 WebKit 经双 `requestAnimationFrame` 回传 `zoomPainted` 确认新帧上屏后再瞬间揭幕，全程零白闪、零跳变、丝滑且保持视网膜级矢量清晰。
+
 ## v2.5.1 — 桌面置顶卡片滚轮缩放升级为 83fps 纯 GPU 平滑插值 + 停滚矢量锐化
 
 ### 缩放手感丝滑度升级
