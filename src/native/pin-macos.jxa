@@ -1,10 +1,11 @@
 // Native macOS Always-On-Top Vector Floating Pin Panel (NSPanel + WKWebView).
 // Features:
-// - True vector zoom via WKWebView.pageZoom + proportional NSPanel resize (zero blur at 60%-240%).
+// - Liquid-smooth ~83fps GPU CATransform3D exponential zoom glide during wheel scroll +
+//   automatic razor-sharp WKWebView.pageZoom vector re-rasterization on settle (60%-240%, zero step jump).
 // - Strict hover-only toolbar via native NSTrackingArea (active even when other apps are focused).
 // - Clean native right-click NSMenu with ONLY "复制图片 / Copy Image" (zero Safari Reload).
 // - Retina PNG image copy via WKWebView.takeSnapshotWithConfigurationCompletionHandler -> NSPasteboard.
-// - Zero-Ghost-Window Guarantees (v2.4.1):
+// - Zero-Ghost-Window Guarantees (v2.4.1+):
 //   1) Starts with ignoresMouseEvents=true & alphaValue=0.01 until fitSize proves real DOM pixels rendered.
 //   2) 2.5s startup render watchdog auto-terminates if WKWebView fails to render.
 //   3) WKNavigationDelegate auto-terminates immediately on WebContent process termination or navigation error.
@@ -12,6 +13,7 @@
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
 ObjC.import('Foundation');
+ObjC.import('QuartzCore');
 try {
   ObjC.bindFunction('kill', ['int', ['int', 'int']]);
 } catch (e) {}
@@ -35,7 +37,13 @@ function run(argv) {
 
   let baseW = Math.max(300, Math.min(640, Number(payload.width) || 480));
   let baseH = Math.max(76, Math.min(620, Number(payload.height) || 150));
-  let currentScale = 1.0;
+  let committedScale = 1.0;
+  let committedW = baseW;
+  let committedH = baseH;
+  let visualScale = 1.0;
+  let targetScale = 1.0;
+  let zoomAnchorCX = null;
+  let zoomAnchorCY = null;
   let rendered = false;
   let terminating = false;
   let missedHeartbeats = 0;
@@ -106,12 +114,43 @@ function run(argv) {
   panel.collectionBehavior =
     $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary;
 
+  panel.contentView.wantsLayer = true;
+  if (panel.contentView.layer && !panel.contentView.layer.isNil()) {
+    panel.contentView.layer.cornerRadius = 14;
+    panel.contentView.layer.masksToBounds = true;
+  }
+
   let webview = null;
   let dragStartMouse = null;
   let dragStartOrigin = null;
   let startupTimer = null;
   let heartbeatTimer = null;
   let activeSnapTimer = null;
+  let zoomAnimTimer = null;
+  let zoomCommitTimer = null;
+
+  function syncKeepAliveTimers() {
+    if (!globalThis.__agPinKeepAlive) return;
+    globalThis.__agPinKeepAlive.activeSnapTimer = activeSnapTimer;
+    globalThis.__agPinKeepAlive.zoomAnimTimer = zoomAnimTimer;
+    globalThis.__agPinKeepAlive.zoomCommitTimer = zoomCommitTimer;
+  }
+
+  function stopZoomTimers() {
+    try {
+      if (zoomAnimTimer) {
+        zoomAnimTimer.invalidate;
+        zoomAnimTimer = null;
+      }
+    } catch (e) {}
+    try {
+      if (zoomCommitTimer) {
+        zoomCommitTimer.invalidate;
+        zoomCommitTimer = null;
+      }
+    } catch (e) {}
+    syncKeepAliveTimers();
+  }
 
   function terminateCleanly() {
     if (terminating) return;
@@ -121,6 +160,7 @@ function run(argv) {
       panel.alphaValue = 0;
       panel.orderOut($());
     } catch (e) {}
+    stopZoomTimers();
     try {
       if (startupTimer) startupTimer.invalidate;
     } catch (e) {}
@@ -150,42 +190,151 @@ function run(argv) {
     } catch (e) {}
   }
 
-  function applyScale(nextScale) {
-    const sc = Math.max(0.6, Math.min(2.4, Number(nextScale) || 1.0));
-    const curFrame = panel.frame;
-    const cx = curFrame.origin.x + curFrame.size.width / 2;
-    const cy = curFrame.origin.y + curFrame.size.height / 2;
-    const scr = getActiveScreen();
-    const vf = scr.visibleFrame;
-
+  function clampScaleForScreen(rawScale) {
+    const sc = Math.max(0.6, Math.min(2.4, Number(rawScale) || 1.0));
+    const vf = getActiveScreen().visibleFrame;
     const maxW = Math.max(300, vf.size.width - 24);
     const maxH = Math.max(120, vf.size.height - 24);
-    const effScale = Math.min(sc, maxW / baseW, maxH / baseH);
-    currentScale = effScale;
+    return Math.min(sc, maxW / baseW, maxH / baseH);
+  }
 
-    const nextW = Math.ceil(baseW * effScale);
-    const nextH = Math.ceil(baseH * effScale);
+  function renderGpuZoomFrame(sc) {
+    if (!webview || terminating) return;
+    const vf = getActiveScreen().visibleFrame;
+    const nextW = Math.max(180, Math.round(baseW * sc));
+    const nextH = Math.max(46, Math.round(baseH * sc));
+    const cx = zoomAnchorCX !== null ? zoomAnchorCX : panel.frame.origin.x + panel.frame.size.width / 2;
+    const cy = zoomAnchorCY !== null ? zoomAnchorCY : panel.frame.origin.y + panel.frame.size.height / 2;
     let nx = Math.round(cx - nextW / 2);
     let ny = Math.round(cy - nextH / 2);
     nx = Math.max(vf.origin.x + 8, Math.min(vf.origin.x + vf.size.width - nextW - 8, nx));
     ny = Math.max(vf.origin.y + 8, Math.min(vf.origin.y + vf.size.height - nextH - 8, ny));
 
-    webview.pageZoom = effScale;
-    if (webview.layer && !webview.layer.isNil()) {
-      webview.layer.cornerRadius = Math.round(14 * effScale);
+    $.CATransaction.begin;
+    $.CATransaction.setDisableActions(true);
+    panel.setFrameDisplay($.NSMakeRect(nx, ny, nextW, nextH), false);
+    if (panel.contentView.layer && !panel.contentView.layer.isNil()) {
+      panel.contentView.layer.cornerRadius = Math.round(14 * sc);
     }
-    panel.setFrameDisplay($.NSMakeRect(nx, ny, nextW, nextH), true);
+    if (webview.layer && !webview.layer.isNil()) {
+      const sx = nextW / Math.max(1, committedW);
+      const sy = nextH / Math.max(1, committedH);
+      webview.layer.anchorPoint = $.CGPointMake(0.5, 0.5);
+      webview.layer.position = $.CGPointMake(nextW / 2, nextH / 2);
+      webview.layer.transform = $.CATransform3DMakeScale(sx, sy, 1.0);
+    }
+    $.CATransaction.commit;
+  }
+
+  function commitVectorZoomNow() {
+    if (!webview || terminating) return;
+    try {
+      if (zoomCommitTimer) {
+        zoomCommitTimer.invalidate;
+        zoomCommitTimer = null;
+      }
+    } catch (e) {}
+    const sc = clampScaleForScreen(visualScale);
+    const nextW = Math.max(180, Math.round(baseW * sc));
+    const nextH = Math.max(46, Math.round(baseH * sc));
+    const curFrame = panel.frame;
+    committedScale = sc;
+    committedW = nextW;
+    committedH = nextH;
+
+    $.CATransaction.begin;
+    $.CATransaction.setDisableActions(true);
+    if (panel.contentView.layer && !panel.contentView.layer.isNil()) {
+      panel.contentView.layer.cornerRadius = Math.round(14 * sc);
+    }
+    if (webview.layer && !webview.layer.isNil()) {
+      webview.layer.transform = $.CATransform3DIdentity;
+      webview.layer.anchorPoint = $.CGPointMake(0, 0);
+      webview.layer.position = $.CGPointMake(0, 0);
+    }
+    panel.setFrameDisplay($.NSMakeRect(curFrame.origin.x, curFrame.origin.y, nextW, nextH), false);
     webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
+    webview.pageZoom = committedScale;
+    $.CATransaction.commit;
+    zoomAnchorCX = null;
+    zoomAnchorCY = null;
+    syncKeepAliveTimers();
+  }
+
+  function scheduleVectorCommit(delaySec = 0.075) {
+    try {
+      if (zoomCommitTimer) {
+        zoomCommitTimer.invalidate;
+        zoomCommitTimer = null;
+      }
+    } catch (e) {}
+    zoomCommitTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(delaySec, false, () => {
+      zoomCommitTimer = null;
+      if (!zoomAnimTimer) {
+        commitVectorZoomNow();
+      }
+    });
+    syncKeepAliveTimers();
+  }
+
+  function applyScale(nextScale) {
+    if (!webview || terminating) return;
+    const clamped = clampScaleForScreen(nextScale);
+    if (zoomAnchorCX === null || zoomAnchorCY === null) {
+      const cf = panel.frame;
+      zoomAnchorCX = cf.origin.x + cf.size.width / 2;
+      zoomAnchorCY = cf.origin.y + cf.size.height / 2;
+    }
+    targetScale = clamped;
+    // Cancel pending vector commit while user is actively scrolling so ZERO WebKit relayout interrupts motion
+    try {
+      if (zoomCommitTimer) {
+        zoomCommitTimer.invalidate;
+        zoomCommitTimer = null;
+      }
+    } catch (e) {}
+
+    if (!zoomAnimTimer) {
+      // ~83fps smooth exponential ease-out glide on pure GPU CATransform3D
+      zoomAnimTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.012, true, () => {
+        if (terminating || !webview) {
+          stopZoomTimers();
+          return;
+        }
+        const diff = targetScale - visualScale;
+        if (Math.abs(diff) <= 0.0018) {
+          visualScale = targetScale;
+          renderGpuZoomFrame(visualScale);
+          try {
+            zoomAnimTimer.invalidate;
+          } catch (e) {}
+          zoomAnimTimer = null;
+          syncKeepAliveTimers();
+          scheduleVectorCommit(0.075);
+          return;
+        }
+        visualScale += diff * 0.24;
+        renderGpuZoomFrame(visualScale);
+      });
+      syncKeepAliveTimers();
+    }
   }
 
   function copyCardAsPngImage() {
     if (!webview || terminating) return;
+    // Ensure crisp vector rasterization is committed if a zoom glide is still settling
+    if (zoomAnimTimer || zoomCommitTimer || Math.abs(visualScale - committedScale) > 0.001) {
+      stopZoomTimers();
+      visualScale = targetScale;
+      renderGpuZoomFrame(visualScale);
+      commitVectorZoomNow();
+    }
     // Hide hover toolbar cleanly before taking Retina snapshot so controls never appear in the copied image!
     evalJs('window.__agPinCapturing && window.__agPinCapturing(true)');
     try {
       if (activeSnapTimer) activeSnapTimer.invalidate;
     } catch (e) {}
-    activeSnapTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.05, false, () => {
+    activeSnapTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.06, false, () => {
       activeSnapTimer = null;
       if (!webview || terminating) return;
       const sc = $.WKSnapshotConfiguration.alloc.init;
@@ -212,7 +361,7 @@ function run(argv) {
         }
       });
     });
-    if (globalThis.__agPinKeepAlive) globalThis.__agPinKeepAlive.activeSnapTimer = activeSnapTimer;
+    syncKeepAliveTimers();
   }
 
   ObjC.registerSubclass({
@@ -296,12 +445,17 @@ function run(argv) {
             const curFrame = panel.frame;
             const topY = curFrame.origin.y + curFrame.size.height;
             baseH = fitH;
-            const nextW = Math.ceil(baseW * currentScale);
-            const nextH = Math.ceil(baseH * currentScale);
+            const nextW = Math.round(baseW * committedScale);
+            const nextH = Math.round(baseH * committedScale);
+            committedW = nextW;
+            committedH = nextH;
             const vf = getActiveScreen().visibleFrame;
             const ny = Math.max(vf.origin.y + 12, Math.round(topY - nextH));
+            $.CATransaction.begin;
+            $.CATransaction.setDisableActions(true);
             panel.setFrameDisplay($.NSMakeRect(curFrame.origin.x, ny, nextW, nextH), true);
             webview.setFrame($.NSMakeRect(0, 0, nextW, nextH));
+            $.CATransaction.commit;
             if (!rendered) {
               rendered = true;
               try {
@@ -317,6 +471,12 @@ function run(argv) {
             return;
           }
           if (cmdObj.cmd === 'dragStart') {
+            if (zoomAnimTimer || zoomCommitTimer) {
+              stopZoomTimers();
+              visualScale = targetScale;
+              renderGpuZoomFrame(visualScale);
+              commitVectorZoomNow();
+            }
             dragStartMouse = $.NSEvent.mouseLocation;
             dragStartOrigin = panel.frame.origin;
             return;
@@ -347,10 +507,6 @@ function run(argv) {
   webview.navigationDelegate = controller;
   webview.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
   webview.wantsLayer = true;
-  if (webview.layer && !webview.layer.isNil()) {
-    webview.layer.cornerRadius = 14;
-    webview.layer.masksToBounds = true;
-  }
 
   // Native NSTrackingArea ensures top-right buttons ONLY appear while cursor is genuinely over the card
   const trackOpts =
@@ -404,6 +560,18 @@ function run(argv) {
   });
 
   // Retain ObjC delegates, timers and views explicitly so JavaScriptCore GC never collects them during app.run
-  globalThis.__agPinKeepAlive = { panel, webview, controller, trackArea, ucc, cfg, startupTimer, heartbeatTimer, activeSnapTimer };
+  globalThis.__agPinKeepAlive = {
+    panel,
+    webview,
+    controller,
+    trackArea,
+    ucc,
+    cfg,
+    startupTimer,
+    heartbeatTimer,
+    activeSnapTimer,
+    zoomAnimTimer,
+    zoomCommitTimer,
+  };
   app.run;
 }

@@ -265,14 +265,20 @@ $win.Add_KeyDown({
   if ($e.Key -eq 'Escape') { $win.Close() }
 })
 
-# Scroll wheel -> TRUE VECTOR ZOOM (60% - 240%, NO opacity change!)
+# Scroll wheel -> LIQUID-SMOOTH TRUE VECTOR ZOOM (60% - 240%, eased WPF DoubleAnimation!)
 $script:zoom = 1.0
+$zoomEase = New-Object System.Windows.Media.Animation.CubicEase
+$zoomEase.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
 $win.Add_PreviewMouseWheel({
   param($s, $e)
-  $step = [Math]::Max(-0.12, [Math]::Min(0.12, ($e.Delta / 120.0) * 0.08))
-  $script:zoom = [Math]::Max(0.6, [Math]::Min(2.4, [Math]::Round($script:zoom + $step, 2)))
-  $scaleTransform.ScaleX = $script:zoom
-  $scaleTransform.ScaleY = $script:zoom
+  $step = [Math]::Max(-0.075, [Math]::Min(0.075, ($e.Delta / 120.0) * 0.068))
+  $script:zoom = [Math]::Max(0.6, [Math]::Min(2.4, [Math]::Round($script:zoom * [Math]::Exp($step), 3)))
+  $animX = New-Object System.Windows.Media.Animation.DoubleAnimation($script:zoom, [System.Windows.Duration]([TimeSpan]::FromMilliseconds(140)))
+  $animX.EasingFunction = $zoomEase
+  $animY = New-Object System.Windows.Media.Animation.DoubleAnimation($script:zoom, [System.Windows.Duration]([TimeSpan]::FromMilliseconds(140)))
+  $animY.EasingFunction = $zoomEase
+  $scaleTransform.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $animX)
+  $scaleTransform.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $animY)
   $e.Handled = $true
 })
 

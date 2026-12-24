@@ -1392,10 +1392,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.5.0', latestVersion: BOOT.version || '2.5.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.5.1', latestVersion: BOOT.version || '2.5.1', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.5.0' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.5.1' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1926,8 +1926,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.5.0',
-      latestVersion: BOOT.version || '2.5.0',
+      currentVersion: BOOT.version || '2.5.1',
+      latestVersion: BOOT.version || '2.5.1',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -3421,13 +3421,22 @@
       card.addEventListener('pointerup', endDrag);
       card.addEventListener('pointercancel', endDrag);
 
-      // Wheel vector zoom on fallback card too
+      // Smooth eased wheel vector zoom on fallback card too
       let scale = 1.0;
+      card.style.transformOrigin = 'top left';
+      card.style.transition = 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)';
       card.addEventListener('wheel', (ev) => {
         ev.preventDefault();
-        const step = ev.deltaY < 0 ? 0.08 : -0.08;
-        scale = Math.max(0.6, Math.min(2.4, Math.round((scale + step) * 100) / 100));
-        card.style.transformOrigin = 'top left';
+        if (!ev.deltaY) return;
+        const isDiscrete = ev.deltaMode === 1 || Math.abs(ev.deltaY) >= 40;
+        const raw = ev.deltaMode === 1
+          ? -ev.deltaY * 0.032
+          : isDiscrete
+            ? Math.sign(-ev.deltaY) * Math.min(0.075, Math.abs(ev.deltaY) * 0.0014)
+            : -ev.deltaY * 0.0042;
+        const step = Math.max(-0.075, Math.min(0.075, raw));
+        if (Math.abs(step) < 0.0004) return;
+        scale = Math.max(0.6, Math.min(2.4, Math.round(scale * Math.exp(step) * 1000) / 1000));
         card.style.transform = `scale(${scale})`;
       }, { passive: false });
 
@@ -5709,7 +5718,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.5.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.5.1'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5749,7 +5758,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.5.0';
+              const ver = res.currentVersion || BOOT.version || '2.5.1';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5887,7 +5896,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.5.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.5.1';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -7236,7 +7245,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.5.0',
+      version: BOOT.version || '2.5.1',
       destroy,
       syncConversation,
       reanchorAll,

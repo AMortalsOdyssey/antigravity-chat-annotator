@@ -504,8 +504,8 @@ export function buildPinCardHtml(rawPayload = {}) {
   shell.addEventListener('pointerup', endDrag);
   shell.addEventListener('pointercancel', endDrag);
 
-  // Scroll wheel -> TRUE VECTOR ZOOM (60% - 240%, ZERO blur, NO opacity change!)
-  // Smoothly adapts to both macOS trackpad inertia and discrete mouse wheel clicks.
+  // Scroll wheel -> LIQUID-SMOOTH TRUE VECTOR ZOOM (60% - 240%, multiplicative curve + 83fps native GPU glide!)
+  // Smoothly adapts to both macOS trackpad micro-scrolls and discrete mouse wheel notches with zero chunky step jumps.
   let zoom = 1.0;
   let zoomTimer = null;
   let zoomCoalesce = null;
@@ -513,10 +513,15 @@ export function buildPinCardHtml(rawPayload = {}) {
   shell.addEventListener('wheel', (ev) => {
     ev.preventDefault();
     if (!ev.deltaY) return;
-    const rawDelta = -ev.deltaY * (ev.deltaMode === 1 ? 0.04 : 0.0024);
-    const step = Math.max(-0.12, Math.min(0.12, rawDelta));
-    if (Math.abs(step) < 0.003) return;
-    const next = Math.max(0.6, Math.min(2.4, Math.round((zoom + step) * 100) / 100));
+    const isDiscrete = ev.deltaMode === 1 || Math.abs(ev.deltaY) >= 40;
+    const raw = ev.deltaMode === 1
+      ? -ev.deltaY * 0.032
+      : isDiscrete
+        ? Math.sign(-ev.deltaY) * Math.min(0.075, Math.abs(ev.deltaY) * 0.0014)
+        : -ev.deltaY * 0.0042;
+    const step = Math.max(-0.075, Math.min(0.075, raw));
+    if (Math.abs(step) < 0.0004) return;
+    const next = Math.max(0.6, Math.min(2.4, Math.round(zoom * Math.exp(step) * 1000) / 1000));
     if (next === zoom) return;
     zoom = next;
     pendingZoom = zoom;
@@ -524,7 +529,7 @@ export function buildPinCardHtml(rawPayload = {}) {
       zoomCoalesce = setTimeout(() => {
         zoomCoalesce = null;
         postHost({ cmd: 'zoom', scale: pendingZoom });
-      }, 16);
+      }, 8);
     }
     if (zoomPill) {
       zoomPill.textContent = Math.round(zoom * 100) + '%';

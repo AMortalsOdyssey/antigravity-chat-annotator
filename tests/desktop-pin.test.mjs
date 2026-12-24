@@ -165,6 +165,8 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
   assert.ok(jxaSrc.includes('$.NSDictionary.dictionary'), 'pin-macos.jxa PNG copy must pass valid NSDictionary properties');
   assert.ok(!jxaSrc.includes('representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $())'), 'must not pass nil $() to representationUsingTypeProperties');
   assert.ok(!jxaSrc.includes('evaluateJavaScriptCompletionHandler(code, $())'), 'must pass a real JS callback to evaluateJavaScriptCompletionHandler in JXA');
+  assert.ok(jxaSrc.includes('CATransform3DMakeScale') && jxaSrc.includes('commitVectorZoomNow'), 'pin-macos.jxa must use smooth GPU CATransform3D glide + crisp vector pageZoom settle');
+  assert.ok(html.includes('Math.exp(step)'), 'wheel zoom must use smooth multiplicative exponential curve');
 });
 
 test('Chromium E2E + visual QA: zero-flash semantic block extraction (no half-cut letters), hover-only controls, lossless Original toggle, wheel vector zoom, and right-click Copy Image only', async () => {
