@@ -296,13 +296,44 @@
     }
   }
 
-  function getConversationRoot() {
-    return (
-      doc.querySelector('[data-tiling-pane][data-focused="true"] [data-testid="conversation-view"]') ||
-      doc.querySelector('[data-testid="conversation-view"]') ||
-      doc.querySelector('.agy-conversation') ||
-      null
-    );
+  function getVisibleConversationRoots() {
+    let nodes = Array.from(doc.querySelectorAll('[data-testid="conversation-view"]'));
+    if (nodes.length === 0) {
+      nodes = Array.from(doc.querySelectorAll('.agy-conversation'));
+    }
+    const connected = nodes.filter((n) => n && n.isConnected !== false);
+    if (connected.length <= 1) return connected;
+    const withBox = connected.map((elNode) => {
+      let r = null;
+      try {
+        r = elNode.getBoundingClientRect();
+      } catch {}
+      return { el: elNode, visible: Boolean(r && r.width >= 80 && r.height >= 60) };
+    });
+    const visibleOnly = withBox.filter((x) => x.visible).map((x) => x.el);
+    return visibleOnly.length > 0 ? visibleOnly : connected;
+  }
+
+  function getPaneContainer(convEl) {
+    if (!convEl) return null;
+    return convEl.closest?.('[data-tiling-pane], [data-pane-id]') || convEl.parentElement || null;
+  }
+
+  function getConversationRoot(preferredEl = null) {
+    const roots = getVisibleConversationRoots();
+    if (preferredEl && roots.includes(preferredEl)) return preferredEl;
+    const focused = doc.querySelector('[data-tiling-pane][data-focused="true"] [data-testid="conversation-view"]');
+    if (focused && roots.includes(focused)) return focused;
+    const pathMatch = String(win.location?.pathname || '').match(/\/c\/([^/?#]+)/);
+    if (pathMatch?.[1]) {
+      let urlCid = pathMatch[1];
+      try {
+        urlCid = decodeURIComponent(urlCid);
+      } catch {}
+      const byUrl = roots.find((r) => getConversationIdForRoot(r, roots.length) === urlCid);
+      if (byUrl) return byUrl;
+    }
+    return roots[0] || null;
   }
 
   function isLargeScrollContainer(node, minW = 240, minH = 200) {
@@ -320,18 +351,18 @@
     }
   }
 
-  function getScrollViewport() {
-    const conv = getConversationRoot();
+  function getScrollViewport(convEl = null) {
+    const conv = convEl || getConversationRoot();
     if (!conv) return null;
     const explicit =
       conv.querySelector('[data-testid="autoscroll-viewport"]') ||
       conv.querySelector('.agy-scroll-viewport') ||
       conv.querySelector('[data-radix-scroll-area-viewport]');
-    if (explicit && isLargeScrollContainer(explicit, 200, 140)) return explicit;
+    if (explicit && isLargeScrollContainer(explicit, 160, 120)) return explicit;
 
     const convRect = conv.getBoundingClientRect();
-    const minW = Math.max(200, convRect.width * 0.55);
-    const minH = Math.max(160, convRect.height * 0.45);
+    const minW = Math.max(160, convRect.width * 0.55);
+    const minH = Math.max(120, convRect.height * 0.45);
     if (isLargeScrollContainer(conv, minW, minH) && conv.scrollHeight > conv.clientHeight + 4) return conv;
 
     // Check large scrollable descendants (ignoring tiny code/tool overflow boxes!)
@@ -350,14 +381,15 @@
     }
     if (best) return best;
 
-    // Also check scrollable ancestors of conv
-    for (let p = conv.parentElement; p && p !== doc.body; p = p.parentElement) {
+    // Check scrollable ancestors within this pane only (stop before split root!)
+    const stopAt = conv.closest?.('[data-split-root]') || doc.body;
+    for (let p = conv.parentElement; p && p !== stopAt && p !== doc.body; p = p.parentElement) {
       if (isLargeScrollContainer(p, minW, minH)) return p;
     }
     return conv;
   }
 
-  function collectScrollSnapshot() {
+  function collectScrollSnapshot(convEl = null) {
     const snaps = [];
     const seen = new Set();
     const add = (node) => {
@@ -365,9 +397,9 @@
       seen.add(node);
       snaps.push({ node, top: node.scrollTop ?? 0 });
     };
-    const vp = getScrollViewport();
+    const conv = convEl || getConversationRoot();
+    const vp = getScrollViewport(conv);
     if (vp) add(vp);
-    const conv = getConversationRoot();
     if (conv) {
       add(conv);
       for (let p = conv.parentElement; p && p !== doc.documentElement; p = p.parentElement) {
@@ -378,46 +410,85 @@
     return snaps;
   }
 
-  function getConversationId() {
-    const conv = getConversationRoot();
+  function getConversationIdForRoot(conv, totalRoots = 1) {
     if (conv) {
       const direct =
-        conv.getAttribute?.('data-cascade-id') || conv.closest?.('[data-cascade-id]')?.getAttribute?.('data-cascade-id');
+        conv.getAttribute?.('data-cascade-id') ||
+        conv.getAttribute?.('data-quotable-pane-cascade-id') ||
+        conv.getAttribute?.('data-chat-drop-id');
       if (direct && direct.trim()) return direct.trim();
-      const inner = conv.querySelector?.('[data-cascade-id]');
-      const innerId = inner?.getAttribute?.('data-cascade-id');
+
+      // Check enclosing pane wrapper without escaping past [data-split-root]
+      const splitRoot = conv.closest?.('[data-split-root]');
+      for (let cur = conv.parentElement; cur && cur !== splitRoot && cur !== doc.body; cur = cur.parentElement) {
+        const up =
+          cur.getAttribute?.('data-cascade-id') ||
+          cur.getAttribute?.('data-quotable-pane-cascade-id') ||
+          cur.getAttribute?.('data-chat-drop-id');
+        if (up && up.trim()) return up.trim();
+        if (cur.hasAttribute?.('data-tiling-pane')) break;
+      }
+
+      const inner = conv.querySelector?.('[data-cascade-id], [data-quotable-pane-cascade-id]');
+      const innerId = inner?.getAttribute?.('data-cascade-id') || inner?.getAttribute?.('data-quotable-pane-cascade-id');
       if (innerId && innerId.trim()) return innerId.trim();
     }
-    const pathMatch = String(win.location?.pathname || '').match(/\/c\/([^/?#]+)/);
-    if (pathMatch?.[1]) {
-      try {
-        return decodeURIComponent(pathMatch[1]);
-      } catch {
-        return pathMatch[1];
+
+    if (totalRoots <= 1) {
+      const pathMatch = String(win.location?.pathname || '').match(/\/c\/([^/?#]+)/);
+      if (pathMatch?.[1]) {
+        try {
+          return decodeURIComponent(pathMatch[1]);
+        } catch {
+          return pathMatch[1];
+        }
       }
+      const selRow = doc.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"][data-cascade-id]');
+      const rowId = selRow?.getAttribute?.('data-cascade-id');
+      if (rowId && rowId.trim()) return rowId.trim();
+      return conv ? '__active_view__' : '';
     }
-    const selRow = doc.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"][data-cascade-id]');
-    const rowId = selRow?.getAttribute?.('data-cascade-id');
-    if (rowId && rowId.trim()) return rowId.trim();
-    return conv ? '__active_view__' : '';
+    const paneId = conv?.closest?.('[data-pane-id]')?.getAttribute?.('data-pane-id');
+    return paneId ? `__pane_${paneId}__` : '__active_view__';
   }
 
-  function getConversationTitle() {
+  function getConversationId(convEl = null) {
+    const roots = getVisibleConversationRoots();
+    const conv = convEl || getConversationRoot();
+    return getConversationIdForRoot(conv, roots.length || 1);
+  }
+
+  function getConversationTitleForRoot(convEl = null, cid = '') {
+    if (cid) {
+      const escaped = String(cid).replace(/"/g, '\\"');
+      const exactRow = doc.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${escaped}"]`);
+      const exactTitle = exactRow?.textContent?.trim();
+      if (exactTitle) return exactTitle.slice(0, 120);
+    }
+    const pane = getPaneContainer(convEl);
+    const paneHeader = pane?.querySelector?.('[data-testid*="conversation-title"], [data-testid*="pane-title"]');
+    const paneTitle = paneHeader?.textContent?.trim();
+    if (paneTitle) return paneTitle.slice(0, 120);
     const selRow = doc.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
     const rowTitle = selRow?.textContent?.trim();
-    if (rowTitle) return rowTitle.slice(0, 120);
+    if (rowTitle && (!cid || selRow?.getAttribute?.('data-cascade-id') === cid)) return rowTitle.slice(0, 120);
     const title = String(doc.title || '').replace(/\s*[-—|]\s*Antigravity.*$/i, '').trim();
     return title.slice(0, 120);
   }
 
-  function getProjectMeta() {
-    const conv = getConversationRoot();
+  function getConversationTitle() {
+    return getConversationTitleForRoot(getConversationRoot(), getConversationId());
+  }
+
+  function getProjectMetaForRoot(convEl = null) {
+    const conv = convEl || getConversationRoot();
+    const pane = getPaneContainer(conv);
     const selRow = doc.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
     let projectId = '';
     let projectName = '';
 
     const probeAttrs = ['data-project-id', 'data-workspace-id'];
-    const roots = [conv, selRow, doc.querySelector('[data-tiling-pane][data-focused="true"]'), doc.body];
+    const roots = [conv, pane, selRow, doc.querySelector('[data-tiling-pane][data-focused="true"]'), doc.body];
     for (const r of roots) {
       if (!r || projectId) continue;
       for (const attr of probeAttrs) {
@@ -462,11 +533,22 @@
     return { projectId: projectId.slice(0, 160), projectName: projectName.slice(0, 120) };
   }
 
-  function findMainComposerEditor() {
-    for (const sel of COMPOSER_TARGETS) {
-      const nodes = doc.querySelectorAll(sel);
-      for (const n of nodes) {
-        if (!n.closest?.(SIDE_PANEL_SEL)) return n;
+  function getProjectMeta() {
+    return getProjectMetaForRoot(getConversationRoot());
+  }
+
+  function findMainComposerEditor(scopeConvEl = null) {
+    const paneScope = getPaneContainer(scopeConvEl);
+    const searchRoots = [scopeConvEl, paneScope, doc].filter(Boolean);
+    const seen = new Set();
+    for (const rootEl of searchRoots) {
+      if (seen.has(rootEl)) continue;
+      seen.add(rootEl);
+      for (const sel of COMPOSER_TARGETS) {
+        const nodes = rootEl.querySelectorAll(sel);
+        for (const n of nodes) {
+          if (!n.closest?.(SIDE_PANEL_SEL)) return n;
+        }
       }
     }
     return null;
@@ -587,10 +669,10 @@
    * CRITICAL: Keep `textBlock.content` 100% pure raw quoted text (NEVER prepend `[重点]\n`),
    * so Antigravity's native Quote jump and our fallback jump always locate the exact text!
    */
-  function insertQuoteItemsIntoComposer(items, fallbackMarkdown = '') {
+  function insertQuoteItemsIntoComposer(items, fallbackMarkdown = '', targetConvEl = null) {
     const valid = (Array.isArray(items) ? items : []).filter((it) => it && String(it.quote || '').trim());
     if (valid.length === 0) return { ok: false, mode: 'none' };
-    const editor = findMainComposerEditor();
+    const editor = findMainComposerEditor(targetConvEl);
     if (!editor) return { ok: false, mode: 'none' };
 
     try {
@@ -835,10 +917,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '1.8.0', latestVersion: BOOT.version || '1.8.0', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '1.8.1', latestVersion: BOOT.version || '1.8.1', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, currentVersion: BOOT.version || '1.8.0', message: '本地预览模式不支持在线更新' };
+          return { ok: true, updated: false, currentVersion: BOOT.version || '1.8.1', message: '本地预览模式不支持在线更新' };
         }
         if (action === 'list') {
           const c = db[params.conversationId] || {
@@ -1062,6 +1144,21 @@
     let annotations = [];
     let resolvedEntries = [];
 
+    // Multi-pane split-view state (supports horizontal, vertical, and grid tiling panes simultaneously!)
+    const convAnnotationsById = new Map(); // conversationId -> Annotation[]
+    let visiblePanes = []; // [{ convEl, paneEl, conversationId, title, projectId, projectName, resolvedEntries }]
+    let allResolvedEntries = []; // Flattened across ALL visible panes
+    let activePaneEl = null;
+    let activeHoverEntry = null; // { annotation, range, conversationId, convEl }
+    const paneObservers = new Map(); // convEl -> MutationObserver
+    let paneResizeObserver = null;
+    let splitRootObserver = null;
+    let observedSplitRoot = null;
+    let splitSyncTimer = null;
+    let lastFocusedConvEl = null;
+    let lastLayoutSig = '';
+    let syncSeq = 0;
+
     // Drawer / Hub unified filter state (P0 default: scope = 'conv')
     let activeScope = 'conv'; // conv | project | all
     let selectedProjectId = '';
@@ -1099,7 +1196,6 @@
     let hubBackdropEl = null;
     let hubSlots = null;
 
-    let convObserver = null;
     let themeObserver = null;
     let autoCancelObserver = null;
     let autoCancelWatchTimer = null;
@@ -1128,8 +1224,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '1.8.0',
-      latestVersion: BOOT.version || '1.8.0',
+      currentVersion: BOOT.version || '1.8.1',
+      latestVersion: BOOT.version || '1.8.1',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -1142,6 +1238,81 @@
       if (!target?.addEventListener) return;
       target.addEventListener(event, handler, opts);
       cleanups.push(() => target.removeEventListener(event, handler, opts));
+    }
+
+    function getAnnotationsForConv(cid) {
+      if (!cid) return [];
+      return convAnnotationsById.get(cid) || [];
+    }
+
+    function setAnnotationsForConv(cid, list) {
+      if (!cid) return;
+      const arr = Array.isArray(list) ? list : [];
+      convAnnotationsById.set(cid, arr);
+      if (cid === currentConvId) {
+        annotations = arr;
+      }
+    }
+
+    function isConvMounted(cid) {
+      if (!cid) return false;
+      return visiblePanes.some((p) => p.conversationId === cid);
+    }
+
+    function getActivePane() {
+      if (activePaneEl) {
+        const hit = visiblePanes.find((p) => p.convEl === activePaneEl);
+        if (hit) return hit;
+      }
+      return visiblePanes[0] || null;
+    }
+
+    function findPaneForNode(node) {
+      if (!node || visiblePanes.length === 0) return null;
+      const elem = node.nodeType === 1 ? node : node.parentElement;
+      if (!elem) return null;
+      for (const p of visiblePanes) {
+        if (p.convEl && p.convEl.contains(elem)) return p;
+      }
+      for (const p of visiblePanes) {
+        if (p.paneEl && p.paneEl.contains(elem)) return p;
+      }
+      return null;
+    }
+
+    function findPaneForPoint(x, y) {
+      for (const p of visiblePanes) {
+        try {
+          const r = p.convEl?.getBoundingClientRect?.();
+          if (r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return p;
+        } catch {}
+      }
+      return null;
+    }
+
+    function findPaneForConvId(cid) {
+      if (!cid) return getActivePane();
+      return (
+        visiblePanes.find((p) => p.conversationId === cid && p.convEl === activePaneEl) ||
+        visiblePanes.find((p) => p.conversationId === cid) ||
+        null
+      );
+    }
+
+    function activatePane(pane) {
+      if (!pane || !pane.convEl) return false;
+      const changed = activePaneEl !== pane.convEl || currentConvId !== pane.conversationId;
+      activePaneEl = pane.convEl;
+      currentConvId = pane.conversationId || '';
+      currentProjectId = pane.projectId || '';
+      currentProjectName = pane.projectName || '';
+      annotations = getAnnotationsForConv(currentConvId);
+      resolvedEntries = pane.resolvedEntries || [];
+      if (changed) {
+        renderFab();
+        if (drawerOpen) updateDrawer();
+      }
+      return changed;
     }
 
     function setCachedStyle(annId, st) {
@@ -1293,9 +1464,9 @@
       for (const st of ['marker', 'underline', 'wavy']) {
         for (const c of COLORS) buckets[`${st}-${c.id}`] = [];
       }
-      for (const item of resolvedEntries) {
+      for (const item of allResolvedEntries) {
         const st = effectiveStyle(item.annotation);
-        if (st === 'watercolor') continue; // Rendered via organic SVG paint layer!
+        if (st === 'watercolor') continue; // Rendered via per-pane clipped SVG paint layer!
         const col = COLOR_LABEL[item.annotation.color] ? item.annotation.color : 'amber';
         const key = `${st}-${col}`;
         if (buckets[key]) buckets[key].push(item.range);
@@ -1338,52 +1509,85 @@
 
     function reanchorAll(forceFull = true) {
       if (destroyed) return;
-      const conv = getConversationRoot();
-      if (!conv || annotations.length === 0) {
+      if (visiblePanes.length === 0) {
         resolvedEntries = [];
+        allResolvedEntries = [];
         applyHighlights();
         scheduleOverlays();
         return;
       }
 
-      if (!forceFull && resolvedEntries.length === annotations.length) {
-        let allHealthy = true;
-        for (let i = 0; i < resolvedEntries.length; i++) {
-          if (resolvedEntries[i].annotation.id !== annotations[i].id || !isRangeLive(resolvedEntries[i].range)) {
-            allHealthy = false;
-            break;
-          }
-          resolvedEntries[i].annotation = annotations[i];
+      let anyRebuilt = false;
+      const flat = [];
+
+      for (const pane of visiblePanes) {
+        const conv = pane.convEl;
+        const list = getAnnotationsForConv(pane.conversationId);
+        if (!conv || conv.isConnected === false || list.length === 0) {
+          pane.resolvedEntries = [];
+          continue;
         }
-        if (allHealthy) {
-          scheduleOverlays();
-          return;
+
+        let paneHealthy = !forceFull && pane.resolvedEntries.length === list.length;
+        if (paneHealthy) {
+          for (let i = 0; i < pane.resolvedEntries.length; i++) {
+            if (pane.resolvedEntries[i].annotation.id !== list[i].id || !isRangeLive(pane.resolvedEntries[i].range)) {
+              paneHealthy = false;
+              break;
+            }
+            pane.resolvedEntries[i].annotation = list[i];
+          }
+        }
+
+        if (!paneHealthy) {
+          anyRebuilt = true;
+          const index = Anchor.buildTextIndex(conv);
+          const next = [];
+          for (let i = 0; i < list.length; i++) {
+            const ann = list[i];
+            const range = Anchor.resolveAnchorToRange(ann.anchor, index, doc);
+            if (range && range.startContainer && range.endContainer) {
+              next.push({
+                annotation: ann,
+                range,
+                conversationId: pane.conversationId,
+                convEl: conv,
+              });
+            }
+          }
+          pane.resolvedEntries = next;
+        }
+
+        for (let i = 0; i < pane.resolvedEntries.length; i++) {
+          flat.push(pane.resolvedEntries[i]);
         }
       }
 
-      reanchorRuns += 1;
-      const index = Anchor.buildTextIndex(conv);
-      const next = [];
-      for (let i = 0; i < annotations.length; i++) {
-        const ann = annotations[i];
-        const range = Anchor.resolveAnchorToRange(ann.anchor, index, doc);
-        if (range && range.startContainer && range.endContainer) {
-          next.push({ annotation: ann, range });
-        }
+      if (anyRebuilt) reanchorRuns += 1;
+      allResolvedEntries = flat;
+      const activePane = getActivePane();
+      resolvedEntries = activePane ? activePane.resolvedEntries : [];
+
+      if (!anyRebuilt && !forceFull) {
+        scheduleOverlays();
+        return;
       }
-      resolvedEntries = next;
+
       applyHighlights();
       renderOverlaysNow();
 
-      if (pendingJump && pendingJump.conversationId === currentConvId) {
+      if (pendingJump) {
         if (Date.now() > pendingJump.expiresAt) {
           pendingJump = null;
         } else {
-          const hit = resolvedEntries.find((e) => e.annotation.id === pendingJump.annotation.id);
+          const hit = allResolvedEntries.find(
+            (e) => e.conversationId === pendingJump.conversationId && e.annotation.id === pendingJump.annotation.id
+          );
           if (hit) {
             const target = pendingJump.annotation;
+            const targetCid = pendingJump.conversationId;
             pendingJump = null;
-            jumpToAnnotation(target);
+            jumpToAnnotation({ ...target, conversationId: targetCid });
           }
         }
       }
@@ -1420,58 +1624,69 @@
     }
 
     /**
-     * Render Apple Pencil / iPad watercolor highlighter strokes via clipped SVG overlay.
+     * Render Apple Pencil / iPad watercolor highlighter strokes via per-pane clipped SVG overlay.
+     * Supports single-pane, horizontal split, vertical split, and grid tiling simultaneously!
      * Zero host DOM mutation; deterministic organic chisel-tip curves & ink pooling gradient.
      */
     function renderWatercolorLayer() {
       if (!paintLayerEl) return;
-      const conv = getConversationRoot();
-      if (!conv) {
+      if (visiblePanes.length === 0) {
         paintLayerEl.textContent = '';
         paintLayerEl.style.display = 'none';
         return;
       }
 
-      const wcEntries = resolvedEntries.filter((it) => effectiveStyle(it.annotation) === 'watercolor');
-      if (wcEntries.length === 0) {
+      const paneWork = [];
+      for (const pane of visiblePanes) {
+        const wcEntries = (pane.resolvedEntries || []).filter((it) => effectiveStyle(it.annotation) === 'watercolor');
+        if (wcEntries.length === 0) continue;
+        const conv = pane.convEl;
+        if (!conv || conv.isConnected === false) continue;
+        const clipEl = getScrollViewport(conv) || conv;
+        const clipRect = clipEl.getBoundingClientRect();
+        if (clipRect.width < 100 || clipRect.height < 60) continue;
+
+        // Clip strictly above THIS pane's own bottom composer area
+        const paneBox = pane.paneEl || conv;
+        const composerBox =
+          conv.querySelector?.('[data-testid="agent-input-box"]') ||
+          paneBox?.querySelector?.('[data-testid="agent-input-box"]') ||
+          (visiblePanes.length === 1 ? doc.querySelector('[data-testid="agent-input-box"]') : null);
+        const compRect = composerBox ? composerBox.getBoundingClientRect() : null;
+        const safeBottom =
+          compRect && compRect.top > clipRect.top + 60 ? Math.min(clipRect.bottom, compRect.top - 4) : clipRect.bottom;
+        const top = Math.max(0, Math.round(clipRect.top));
+        const left = Math.max(0, Math.round(clipRect.left));
+        const width = Math.max(0, Math.round(clipRect.width));
+        const height = Math.max(0, Math.round(safeBottom - top));
+        if (width < 40 || height < 24) continue;
+
+        paneWork.push({ wcEntries, top, left, width, height });
+      }
+
+      if (paneWork.length === 0) {
         paintLayerEl.textContent = '';
         paintLayerEl.style.display = 'none';
         return;
       }
 
-      const clipEl = getScrollViewport() || conv;
-      const clipRect = clipEl.getBoundingClientRect();
-      if (clipRect.width < 120 || clipRect.height < 80) {
-        paintLayerEl.textContent = '';
-        paintLayerEl.style.display = 'none';
-        return;
-      }
-
-      // Clip above the bottom composer area cleanly
-      const composerBox = doc.querySelector('[data-testid="agent-input-box"]');
-      const compRect = composerBox ? composerBox.getBoundingClientRect() : null;
-      const safeBottom = compRect && compRect.top > clipRect.top + 80 ? Math.min(clipRect.bottom, compRect.top - 4) : clipRect.bottom;
-      const layerTop = Math.max(0, Math.round(clipRect.top));
-      const layerLeft = Math.max(0, Math.round(clipRect.left));
-      const layerWidth = Math.max(0, Math.round(clipRect.width));
-      const layerHeight = Math.max(0, Math.round(safeBottom - layerTop));
-
+      const vw = Math.max(1, Math.round(win.innerWidth || doc.documentElement?.clientWidth || 1280));
+      const vh = Math.max(1, Math.round(win.innerHeight || doc.documentElement?.clientHeight || 800));
       paintLayerEl.style.display = 'block';
-      paintLayerEl.style.top = `${layerTop}px`;
-      paintLayerEl.style.left = `${layerLeft}px`;
-      paintLayerEl.style.width = `${layerWidth}px`;
-      paintLayerEl.style.height = `${layerHeight}px`;
+      paintLayerEl.style.top = '0px';
+      paintLayerEl.style.left = '0px';
+      paintLayerEl.style.width = `${vw}px`;
+      paintLayerEl.style.height = `${vh}px`;
 
       const palette = isDarkMode ? WATERCOLOR_INK.dark : WATERCOLOR_INK.light;
       const NS = 'http://www.w3.org/2000/svg';
       const svg = doc.createElementNS(NS, 'svg');
-      svg.setAttribute('width', String(layerWidth));
-      svg.setAttribute('height', String(layerHeight));
-      svg.setAttribute('viewBox', `0 0 ${layerWidth} ${layerHeight}`);
+      svg.setAttribute('width', String(vw));
+      svg.setAttribute('height', String(vh));
+      svg.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
       svg.style.cssText = 'display:block;width:100%;height:100%;overflow:hidden;';
 
       const defs = doc.createElementNS(NS, 'defs');
-      // Subtle paper-edge feathering so watercolor strokes feel airy and never harsh
       const flt = doc.createElementNS(NS, 'filter');
       flt.setAttribute('id', 'ag-wc-soft');
       flt.setAttribute('x', '-4%');
@@ -1506,107 +1721,122 @@
         }
         defs.appendChild(lg);
       }
+
+      paneWork.forEach((pw, pIdx) => {
+        const cp = doc.createElementNS(NS, 'clipPath');
+        cp.setAttribute('id', `ag-wc-clip-${pIdx}`);
+        const rectNode = doc.createElementNS(NS, 'rect');
+        rectNode.setAttribute('x', String(pw.left));
+        rectNode.setAttribute('y', String(pw.top));
+        rectNode.setAttribute('width', String(pw.width));
+        rectNode.setAttribute('height', String(pw.height));
+        cp.appendChild(rectNode);
+        defs.appendChild(cp);
+      });
       svg.appendChild(defs);
 
-      for (const item of wcEntries) {
-        let rawRects;
-        try {
-          rawRects = Array.from(item.range.getClientRects?.() || []);
-        } catch {
-          continue;
-        }
-        const col = COLOR_LABEL[item.annotation.color] ? item.annotation.color : 'amber';
-        const seedBase = hashSeed(item.annotation.id);
+      paneWork.forEach((pw, pIdx) => {
+        const group = doc.createElementNS(NS, 'g');
+        group.setAttribute('clip-path', `url(#ag-wc-clip-${pIdx})`);
 
-        // Filter visible rects & merge fragments on the same visual line (even across KaTeX / bold / inline code!)
-        const visible = [];
-        for (const r of rawRects) {
-          if (!r || r.width < 1 || r.height < 4) continue;
-          if (r.bottom < layerTop || r.top > layerTop + layerHeight) continue;
-          visible.push({
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-            width: r.width,
-            height: r.height,
-            cy: (r.top + r.bottom) / 2,
-          });
-        }
-        if (visible.length === 0) continue;
+        for (const item of pw.wcEntries) {
+          let rawRects;
+          try {
+            rawRects = Array.from(item.range.getClientRects?.() || []);
+          } catch {
+            continue;
+          }
+          const col = COLOR_LABEL[item.annotation.color] ? item.annotation.color : 'amber';
+          const seedBase = hashSeed(item.annotation.id);
 
-        // Compute median normal line height to prevent tall math symbols from inflating a whole band
-        const heights = visible.map((v) => v.height).sort((a, b) => a - b);
-        const medianH = Math.min(28, Math.max(14, heights[Math.floor(heights.length / 2)] || 20));
-
-        // Group into visual lines by vertical center, then merge horizontally adjacent fragments
-        const merged = [];
-        for (const r of visible) {
-          const prev = merged[merged.length - 1];
-          const sameLine =
-            prev &&
-            Math.abs(prev.cy - r.cy) <= Math.max(medianH * 0.72, 13) &&
-            r.left <= prev.right + 18 &&
-            r.right >= prev.left - 8;
-          if (sameLine) {
-            prev.left = Math.min(prev.left, r.left);
-            prev.right = Math.max(prev.right, r.right);
-            prev.width = prev.right - prev.left;
-            // Keep smooth text-height band instead of ballooning on KaTeX radicals
-            if (r.height <= medianH * 1.28) {
-              prev.top = Math.min(prev.top, r.top);
-              prev.bottom = Math.max(prev.bottom, r.bottom);
-              prev.height = prev.bottom - prev.top;
-              prev.cy = (prev.top + prev.bottom) / 2;
-            }
-          } else {
-            const clampedH = Math.min(r.height, medianH * 1.25);
-            const top = r.height > clampedH ? r.cy - clampedH / 2 : r.top;
-            merged.push({
+          const visible = [];
+          for (const r of rawRects) {
+            if (!r || r.width < 1 || r.height < 4) continue;
+            if (r.bottom < pw.top || r.top > pw.top + pw.height) continue;
+            if (r.right < pw.left || r.left > pw.left + pw.width) continue;
+            visible.push({
               left: r.left,
-              top,
+              top: r.top,
               right: r.right,
-              bottom: top + clampedH,
+              bottom: r.bottom,
               width: r.width,
-              height: clampedH,
-              cy: r.cy,
+              height: r.height,
+              cy: (r.top + r.bottom) / 2,
             });
           }
+          if (visible.length === 0) continue;
+
+          const heights = visible.map((v) => v.height).sort((a, b) => a - b);
+          const medianH = Math.min(28, Math.max(14, heights[Math.floor(heights.length / 2)] || 20));
+
+          const merged = [];
+          for (const r of visible) {
+            const prev = merged[merged.length - 1];
+            const sameLine =
+              prev &&
+              Math.abs(prev.cy - r.cy) <= Math.max(medianH * 0.72, 13) &&
+              r.left <= prev.right + 18 &&
+              r.right >= prev.left - 8;
+            if (sameLine) {
+              prev.left = Math.min(prev.left, r.left);
+              prev.right = Math.max(prev.right, r.right);
+              prev.width = prev.right - prev.left;
+              if (r.height <= medianH * 1.28) {
+                prev.top = Math.min(prev.top, r.top);
+                prev.bottom = Math.max(prev.bottom, r.bottom);
+                prev.height = prev.bottom - prev.top;
+                prev.cy = (prev.top + prev.bottom) / 2;
+              }
+            } else {
+              const clampedH = Math.min(r.height, medianH * 1.25);
+              const top = r.height > clampedH ? r.cy - clampedH / 2 : r.top;
+              merged.push({
+                left: r.left,
+                top,
+                right: r.right,
+                bottom: top + clampedH,
+                width: r.width,
+                height: clampedH,
+                cy: r.cy,
+              });
+            }
+          }
+
+          merged.forEach((r, idx) => {
+            const s = (seedBase + idx * 7919) >>> 0;
+            const tiltL = ((s % 5) - 2) * 0.28;
+            const tiltR = (((s >> 4) % 5) - 2) * 0.28;
+            const bowT = (((s >> 8) % 5) - 2) * 0.25;
+            const bowB = (((s >> 12) % 5) - 2) * 0.25;
+
+            const x = r.left - 2.5;
+            const y = r.top + Math.max(0.5, r.height * 0.08);
+            const w = r.width + 5;
+            const h = Math.max(12, r.height * 0.86);
+            const slant = Math.min(2.4, h * 0.12);
+            const tip = Math.min(3.5, h * 0.18);
+
+            const d = [
+              `M ${(x + slant + tip).toFixed(1)} ${(y + tiltL).toFixed(1)}`,
+              `Q ${(x + w * 0.5).toFixed(1)} ${(y + bowT).toFixed(1)} ${(x + w - tip * 0.7).toFixed(1)} ${(y + tiltR).toFixed(1)}`,
+              `Q ${(x + w + 0.6).toFixed(1)} ${(y + h * 0.2 + tiltR).toFixed(1)} ${(x + w - slant * 0.4).toFixed(1)} ${(y + h * 0.55 + tiltR * 0.5).toFixed(1)}`,
+              `Q ${(x + w - slant).toFixed(1)} ${(y + h + tiltR * 0.5).toFixed(1)} ${(x + w - slant - tip).toFixed(1)} ${(y + h + tiltR * 0.5).toFixed(1)}`,
+              `Q ${(x + w * 0.5).toFixed(1)} ${(y + h + bowB).toFixed(1)} ${(x + tip * 0.7).toFixed(1)} ${(y + h + tiltL * 0.5).toFixed(1)}`,
+              `Q ${(x - 0.5).toFixed(1)} ${(y + h * 0.8 + tiltL * 0.4).toFixed(1)} ${(x + slant * 0.45).toFixed(1)} ${(y + h * 0.4 + tiltL * 0.5).toFixed(1)}`,
+              `Q ${(x + slant).toFixed(1)} ${(y + tiltL).toFixed(1)} ${(x + slant + tip).toFixed(1)} ${(y + tiltL).toFixed(1)}`,
+              'Z',
+            ].join(' ');
+
+            const wash = doc.createElementNS(NS, 'path');
+            wash.setAttribute('d', d);
+            wash.setAttribute('fill', `url(#ag-wc-g-${col})`);
+            wash.setAttribute('filter', 'url(#ag-wc-soft)');
+            group.appendChild(wash);
+          });
         }
 
-        merged.forEach((r, idx) => {
-          const s = (seedBase + idx * 7919) >>> 0;
-          const tiltL = ((s % 5) - 2) * 0.28;
-          const tiltR = (((s >> 4) % 5) - 2) * 0.28;
-          const bowT = (((s >> 8) % 5) - 2) * 0.25;
-          const bowB = (((s >> 12) % 5) - 2) * 0.25;
-
-          const x = r.left - layerLeft - 2.5;
-          const y = r.top - layerTop + Math.max(0.5, r.height * 0.08);
-          const w = r.width + 5;
-          const h = Math.max(12, r.height * 0.86);
-          const slant = Math.min(2.4, h * 0.12);
-          const tip = Math.min(3.5, h * 0.18);
-
-          // Single airy, low-contrast pastel watercolor wash (no harsh double-layered seam!)
-          const d = [
-            `M ${(x + slant + tip).toFixed(1)} ${(y + tiltL).toFixed(1)}`,
-            `Q ${(x + w * 0.5).toFixed(1)} ${(y + bowT).toFixed(1)} ${(x + w - tip * 0.7).toFixed(1)} ${(y + tiltR).toFixed(1)}`,
-            `Q ${(x + w + 0.6).toFixed(1)} ${(y + h * 0.2 + tiltR).toFixed(1)} ${(x + w - slant * 0.4).toFixed(1)} ${(y + h * 0.55 + tiltR * 0.5).toFixed(1)}`,
-            `Q ${(x + w - slant).toFixed(1)} ${(y + h + tiltR * 0.5).toFixed(1)} ${(x + w - slant - tip).toFixed(1)} ${(y + h + tiltR * 0.5).toFixed(1)}`,
-            `Q ${(x + w * 0.5).toFixed(1)} ${(y + h + bowB).toFixed(1)} ${(x + tip * 0.7).toFixed(1)} ${(y + h + tiltL * 0.5).toFixed(1)}`,
-            `Q ${(x - 0.5).toFixed(1)} ${(y + h * 0.8 + tiltL * 0.4).toFixed(1)} ${(x + slant * 0.45).toFixed(1)} ${(y + h * 0.4 + tiltL * 0.5).toFixed(1)}`,
-            `Q ${(x + slant).toFixed(1)} ${(y + tiltL).toFixed(1)} ${(x + slant + tip).toFixed(1)} ${(y + tiltL).toFixed(1)}`,
-            'Z',
-          ].join(' ');
-
-          const wash = doc.createElementNS(NS, 'path');
-          wash.setAttribute('d', d);
-          wash.setAttribute('fill', `url(#ag-wc-g-${col})`);
-          wash.setAttribute('filter', 'url(#ag-wc-soft)');
-          svg.appendChild(wash);
-        });
-      }
+        svg.appendChild(group);
+      });
 
       paintLayerEl.textContent = '';
       paintLayerEl.appendChild(svg);
@@ -1632,6 +1862,7 @@
         hoverMoveTimer = null;
       }
       activeHoverId = '';
+      activeHoverEntry = null;
       pointerOnQuickDel = false;
       setHoverHighlightRange(null);
       if (quickDelEl) {
@@ -1660,10 +1891,18 @@
         quickDelAutoTimer = null;
       }
 
-      const entry = resolvedEntries.find((e) => e.annotation.id === ann.id);
+      const targetCid = opts.conversationId || ann.conversationId || '';
+      const entry =
+        allResolvedEntries.find(
+          (e) =>
+            e.annotation.id === ann.id &&
+            (!opts.convEl || e.convEl === opts.convEl) &&
+            (!targetCid || e.conversationId === targetCid)
+        ) || allResolvedEntries.find((e) => e.annotation.id === ann.id);
       if (!entry?.range) return;
 
       activeHoverId = ann.id;
+      activeHoverEntry = entry;
       setHoverHighlightRange(entry.range);
 
       // Position tiny 18px × 18px × button right at top-right corner of the targeted highlight line!
@@ -1697,9 +1936,10 @@
         quickDelEl.setAttribute('data-ann-id', ann.id);
         quickDelEl.onclick = (ev) => {
           ev.stopPropagation();
-          const targetAnn = annotations.find((a) => a.id === ann.id) || ann;
+          const cid = entry.conversationId || currentConvId;
+          const targetAnn = getAnnotationsForConv(cid).find((a) => a.id === ann.id) || ann;
           clearHoverFocus();
-          deleteWithUndo(targetAnn, currentConvId);
+          deleteWithUndo(targetAnn, cid);
         };
         const pos = clampPosition(rect.right - 6, rect.top - 10, 18, 18);
         quickDelEl.style.left = `${pos.left}px`;
@@ -1766,73 +2006,79 @@
     function renderMarginBadges() {
       if (!marginLayerEl) return;
       marginLayerEl.textContent = '';
-      const conv = getConversationRoot();
-      if (!conv || resolvedEntries.length === 0) return;
+      if (visiblePanes.length === 0) return;
 
-      const convRect = conv.getBoundingClientRect();
-      if (convRect.width < 200 || convRect.height < 120) return;
+      for (const pane of visiblePanes) {
+        const conv = pane.convEl;
+        const entries = pane.resolvedEntries || [];
+        if (!conv || conv.isConnected === false || entries.length === 0) continue;
 
-      const topBound = Math.max(convRect.top + 8, 48);
-      const bottomBound = Math.min(convRect.bottom - 90, win.innerHeight - 90);
-      const badgeRight = Math.max(14, win.innerWidth - convRect.right + 14);
+        const convRect = conv.getBoundingClientRect();
+        if (convRect.width < 160 || convRect.height < 100) continue;
 
-      const candidates = [];
-      for (const item of resolvedEntries) {
-        const cmtCount = item.annotation.comments?.length || 0;
-        if (cmtCount === 0) continue;
-        let rect;
-        try {
-          rect = item.range.getBoundingClientRect();
-        } catch {
-          continue;
+        const topBound = Math.max(convRect.top + 8, 48);
+        const bottomBound = Math.min(convRect.bottom - 90, win.innerHeight - 90);
+        const badgeRight = Math.max(14, win.innerWidth - convRect.right + 14);
+
+        const candidates = [];
+        for (const item of entries) {
+          const cmtCount = item.annotation.comments?.length || 0;
+          if (cmtCount === 0) continue;
+          let rect;
+          try {
+            rect = item.range.getBoundingClientRect();
+          } catch {
+            continue;
+          }
+          if (!rect || (rect.width === 0 && rect.height === 0)) continue;
+          if (rect.bottom < topBound || rect.top > bottomBound) continue;
+          candidates.push({ item, top: Math.round(Math.max(topBound, rect.top)) });
         }
-        if (!rect || (rect.width === 0 && rect.height === 0)) continue;
-        if (rect.bottom < topBound || rect.top > bottomBound) continue;
-        candidates.push({ item, top: Math.round(Math.max(topBound, rect.top)) });
-      }
 
-      candidates.sort((a, b) => a.top - b.top);
-      let lastBottom = -999;
-      for (const c of candidates) {
-        const y = Math.max(c.top, lastBottom + 4);
-        if (y > bottomBound) break;
-        lastBottom = y + 22;
+        candidates.sort((a, b) => a.top - b.top);
+        let lastBottom = -999;
+        for (const c of candidates) {
+          const y = Math.max(c.top, lastBottom + 4);
+          if (y > bottomBound) break;
+          lastBottom = y + 22;
 
-        const ann = c.item.annotation;
-        const badge = el('button', {
-          type: 'button',
-          class: 'ag-ann-margin-badge',
-          'data-resolved': ann.resolved ? '1' : '0',
-          title: `${ann.comments.length} 条评论 · 点击查看`,
-        });
-        badge.style.top = `${y}px`;
-        badge.style.right = `${badgeRight}px`;
-        badge.appendChild(el('span', { class: 'ag-ann-margin-dot', 'data-color': ann.color }));
-        badge.appendChild(el('span', null, String(ann.comments.length)));
-        badge.addEventListener('mouseenter', () => {
-          const bRect = badge.getBoundingClientRect();
-          showHoverTip(ann, { left: bRect.left - 250, top: bRect.top, bottom: bRect.bottom });
-        });
-        badge.addEventListener('mouseleave', closeHoverTip);
-        badge.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          closeHoverTip();
-          const rect = c.item.range.getBoundingClientRect();
-          openExistingPopover(ann, rect);
-        });
-        marginLayerEl.appendChild(badge);
+          const ann = c.item.annotation;
+          const badge = el('button', {
+            type: 'button',
+            class: 'ag-ann-margin-badge',
+            'data-resolved': ann.resolved ? '1' : '0',
+            title: `${ann.comments.length} 条评论 · 点击查看`,
+          });
+          badge.style.top = `${y}px`;
+          badge.style.right = `${badgeRight}px`;
+          badge.appendChild(el('span', { class: 'ag-ann-margin-dot', 'data-color': ann.color }));
+          badge.appendChild(el('span', null, String(ann.comments.length)));
+          badge.addEventListener('mouseenter', () => {
+            const bRect = badge.getBoundingClientRect();
+            showHoverTip(ann, { left: bRect.left - 250, top: bRect.top, bottom: bRect.bottom });
+          });
+          badge.addEventListener('mouseleave', closeHoverTip);
+          badge.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            closeHoverTip();
+            activatePane(pane);
+            const rect = c.item.range.getBoundingClientRect();
+            openExistingPopover(ann, rect, { conversationId: pane.conversationId, convEl: pane.convEl });
+          });
+          marginLayerEl.appendChild(badge);
+        }
       }
     }
 
     function positionFab() {
       if (!fabEl) return;
-      const conv = getConversationRoot();
+      const conv = getActivePane()?.convEl || getConversationRoot(activePaneEl);
       if (!conv) {
         fabEl.style.display = 'none';
         return;
       }
       const rect = conv.getBoundingClientRect();
-      if (rect.width < 200) {
+      if (rect.width < 160) {
         fabEl.style.display = 'none';
         return;
       }
@@ -1985,17 +2231,19 @@
 
     async function createFromPending(color, commentText, opts = {}) {
       const saved = pendingSelection;
-      if (!saved || !currentConvId) return null;
+      const targetCid = saved?.conversationId || currentConvId;
+      const targetConvEl = saved?.convEl || getActivePane()?.convEl || getConversationRoot();
+      if (!saved || !targetCid) return null;
       closeToolbar();
       try {
         win.getSelection?.()?.removeAllRanges?.();
       } catch {}
-      const proj = getProjectMeta();
+      const proj = getProjectMetaForRoot(targetConvEl);
       const useStyle = opts.style || settings.defaultStyle;
       try {
         const res = await rpc.call('create', {
-          conversationId: currentConvId,
-          conversationTitle: getConversationTitle(),
+          conversationId: targetCid,
+          conversationTitle: getConversationTitleForRoot(targetConvEl, targetCid),
           projectId: proj.projectId,
           projectName: proj.projectName,
           color,
@@ -2007,24 +2255,25 @@
         // If user clicked native Quote / Side Question while this auto-highlight RPC was in-flight, cancel immediately!
         if (opts.autoMode && cancelInFlightAuto && res?.annotation?.id) {
           cancelInFlightAuto = false;
-          const del = await rpc.call('delete', { conversationId: currentConvId, annotationId: res.annotation.id }).catch(() => null);
-          if (del?.state) annotations = del.state.annotations;
+          const del = await rpc.call('delete', { conversationId: targetCid, annotationId: res.annotation.id }).catch(() => null);
+          if (del?.state) setAnnotationsForConv(targetCid, del.state.annotations);
           clearHoverFocus();
           reanchorAll(true);
           renderFab();
           await refreshOpenViews();
           return null;
         }
-        annotations = res.state.annotations;
+        setAnnotationsForConv(targetCid, res.state.annotations);
         reanchorAll(true);
         renderFab();
         await refreshOpenViews();
         if (opts.quoteToComposer) {
-          sendSingleToAgent(res.annotation, { savedToo: true });
+          sendSingleToAgent(res.annotation, { savedToo: true, convEl: targetConvEl });
         } else if (opts.autoMode) {
           lastAutoCreated = {
             id: res.annotation.id,
-            conversationId: currentConvId,
+            conversationId: targetCid,
+            convEl: targetConvEl,
             exact: String(res.annotation.anchor?.exact || '').trim(),
             ts: Date.now(),
             baseQuotePills: countNativeQuotePills(doc),
@@ -2033,10 +2282,17 @@
           };
           startAutoCancelDomWatch();
           // Immediately surface the tiny top-right × delete pill & D shortcut right on the freshly highlighted region!
-          const freshEntry = resolvedEntries.find((e) => e.annotation.id === res.annotation.id);
+          const freshEntry =
+            allResolvedEntries.find(
+              (e) => e.annotation.id === res.annotation.id && e.conversationId === targetCid && (!targetConvEl || e.convEl === targetConvEl)
+            ) || allResolvedEntries.find((e) => e.annotation.id === res.annotation.id);
           const freshRect = freshEntry ? pickLastLineRect(freshEntry.range) : saved.rect;
           if (freshEntry && freshRect) {
-            setHoverFocus(res.annotation, freshRect, { autoExpireMs: 4800 });
+            setHoverFocus(res.annotation, freshRect, {
+              autoExpireMs: 4800,
+              conversationId: targetCid,
+              convEl: targetConvEl,
+            });
           }
           showToast(`${BRUSH_LABEL[useStyle]}已标记（${COLOR_LABEL[color]}）· 点右上角 × 或按 D 速删`, {
             undoLabel: '撤销',
@@ -2044,8 +2300,8 @@
               stopAutoCancelDomWatch();
               lastAutoCreated = null;
               clearHoverFocus();
-              const del = await rpc.call('delete', { conversationId: currentConvId, annotationId: res.annotation.id });
-              annotations = del.state.annotations;
+              const del = await rpc.call('delete', { conversationId: targetCid, annotationId: res.annotation.id });
+              setAnnotationsForConv(targetCid, del.state.annotations);
               reanchorAll(true);
               renderFab();
               await refreshOpenViews();
@@ -2093,7 +2349,7 @@
       if (destroyed || !lastAutoCreated) return;
       if (Date.now() < suppressNativeQuoteObserverUntil) return;
       const recent = lastAutoCreated;
-      if (recent.conversationId !== currentConvId || Date.now() - recent.ts > 20000) {
+      if (!isConvMounted(recent.conversationId) || Date.now() - recent.ts > 20000) {
         stopAutoCancelDomWatch();
         lastAutoCreated = null;
         return;
@@ -2157,13 +2413,14 @@
     async function cancelRecentAutoHighlight(reason = 'native-action') {
       if (destroyed) return;
       const recent = lastAutoCreated;
-      if (!recent || recent.conversationId !== currentConvId) return;
+      if (!recent || !isConvMounted(recent.conversationId)) return;
       if (Date.now() - recent.ts > 20000) {
         stopAutoCancelDomWatch();
         lastAutoCreated = null;
         return;
       }
-      const live = annotations.find((a) => a.id === recent.id);
+      const targetCid = recent.conversationId;
+      const live = getAnnotationsForConv(targetCid).find((a) => a.id === recent.id);
       stopAutoCancelDomWatch();
       lastAutoCreated = null;
       // Never cancel if user already attached comments to it
@@ -2172,15 +2429,15 @@
       try {
         clearHoverFocus();
         hideToast();
-        const del = await rpc.call('delete', { conversationId: currentConvId, annotationId: live.id });
-        annotations = del.state.annotations;
+        const del = await rpc.call('delete', { conversationId: targetCid, annotationId: live.id });
+        setAnnotationsForConv(targetCid, del.state.annotations);
         reanchorAll(true);
         renderFab();
         await refreshOpenViews();
       } catch {}
     }
 
-    function scheduleCancelAutoForNativeAction(actionKind, snap) {
+    function scheduleCancelAutoForNativeAction(actionKind, snap, targetCid = '', targetConvEl = null) {
       if (selectionTimer) {
         clearTimeout(selectionTimer);
         selectionTimer = null;
@@ -2198,27 +2455,29 @@
         if (shouldCancelAuto) {
           cancelRecentAutoHighlight(`button-${actionKind}`);
         } else if (actionKind === 'quote' && snap) {
-          handleNativeQuoteMirror(snap);
+          handleNativeQuoteMirror(snap, targetCid || currentConvId, targetConvEl);
         }
       }, 120);
     }
 
-    async function handleNativeQuoteMirror(anchorSnapshot) {
-      if (!settings.syncNativeQuote || !anchorSnapshot || !currentConvId) return;
-      const mirrorKey = `${currentConvId}:${anchorSnapshot.exact}:${anchorSnapshot.textOffset ?? -1}`;
+    async function handleNativeQuoteMirror(anchorSnapshot, targetConvId = currentConvId, targetConvEl = null) {
+      const cid = targetConvId || currentConvId;
+      if (!settings.syncNativeQuote || !anchorSnapshot || !cid) return;
+      const mirrorKey = `${cid}:${anchorSnapshot.exact}:${anchorSnapshot.textOffset ?? -1}`;
       if (pendingMirrorKeys.has(mirrorKey)) return;
-      const dup = annotations.find(
+      const dup = getAnnotationsForConv(cid).find(
         (a) =>
           a.anchor?.exact === anchorSnapshot.exact &&
           Math.abs((a.anchor?.textOffset ?? -1) - (anchorSnapshot.textOffset ?? -1)) <= 4
       );
       if (dup) return;
       pendingMirrorKeys.add(mirrorKey);
-      const proj = getProjectMeta();
+      const convRoot = targetConvEl || findPaneForConvId(cid)?.convEl || getConversationRoot();
+      const proj = getProjectMetaForRoot(convRoot);
       try {
         const res = await rpc.call('create', {
-          conversationId: currentConvId,
-          conversationTitle: getConversationTitle(),
+          conversationId: cid,
+          conversationTitle: getConversationTitleForRoot(convRoot, cid),
           projectId: proj.projectId,
           projectName: proj.projectName,
           color: 'cobalt',
@@ -2228,7 +2487,7 @@
           source: 'quote',
         });
         if (res?.annotation?.id) setCachedStyle(res.annotation.id, settings.defaultStyle);
-        annotations = res.state.annotations;
+        setAnnotationsForConv(cid, res.state.annotations);
         reanchorAll(true);
         renderFab();
         await refreshOpenViews();
@@ -2242,8 +2501,8 @@
       const cid = targetConvId || ann.conversationId || currentConvId;
       const res = await rpc.call('delete', { conversationId: cid, annotationId: ann.id });
       const deletedCopy = res.deleted || ann;
-      if (cid === currentConvId) {
-        annotations = res.state.annotations;
+      if (isConvMounted(cid)) {
+        setAnnotationsForConv(cid, res.state.annotations);
         closePopover();
         reanchorAll(true);
         renderFab();
@@ -2252,15 +2511,16 @@
       showToast('已删除标记', {
         undoLabel: '撤销',
         onUndo: async () => {
+          const pane = findPaneForConvId(cid);
           const restored = await rpc.call('restore', {
             conversationId: cid,
-            conversationTitle: ann.conversationTitle || (cid === currentConvId ? getConversationTitle() : ''),
+            conversationTitle: ann.conversationTitle || (pane ? getConversationTitleForRoot(pane.convEl, cid) : ''),
             projectId: ann.projectId && ann.projectId !== '__unassigned__' ? ann.projectId : '',
             projectName: ann.projectName || '',
             annotations: [deletedCopy],
           });
-          if (currentConvId === cid) {
-            annotations = restored.state.annotations;
+          if (isConvMounted(cid)) {
+            setAnnotationsForConv(cid, restored.state.annotations);
             reanchorAll(true);
             renderFab();
           }
@@ -2275,23 +2535,24 @@
       const res = await rpc.call('clearResolved', { conversationId: cid });
       if (!res.clearedCount) return;
       const deletedList = res.deleted || [];
-      annotations = res.state.annotations;
+      setAnnotationsForConv(cid, res.state.annotations);
       reanchorAll(true);
       renderFab();
       await refreshOpenViews();
-      const proj = getProjectMeta();
+      const activeConvEl = getActivePane()?.convEl || getConversationRoot();
+      const proj = getProjectMetaForRoot(activeConvEl);
       showToast(`已清理 ${res.clearedCount} 条已解决标记`, {
         undoLabel: '撤销',
         onUndo: async () => {
           const restored = await rpc.call('restore', {
             conversationId: cid,
-            conversationTitle: getConversationTitle(),
+            conversationTitle: getConversationTitleForRoot(activeConvEl, cid),
             projectId: proj.projectId,
             projectName: proj.projectName,
             annotations: deletedList,
           });
-          if (currentConvId === cid) {
-            annotations = restored.state.annotations;
+          if (isConvMounted(cid)) {
+            setAnnotationsForConv(cid, restored.state.annotations);
             reanchorAll(true);
             renderFab();
           }
@@ -2313,13 +2574,13 @@
       saveStyleCache(styleCache);
       try {
         const res = await rpc.call('applyStyleAll', { conversationId: currentConvId, style: targetStyle });
-        annotations = res.state.annotations;
+        setAnnotationsForConv(currentConvId, res.state.annotations);
       } catch {
         // Fallback for older daemon before restart: update locally & best-effort RPC
         for (const a of annotations) {
           a.style = targetStyle;
           const r = await rpc.call('update', { conversationId: currentConvId, annotationId: a.id, style: targetStyle }).catch(() => null);
-          if (r?.state) annotations = r.state.annotations;
+          if (r?.state) setAnnotationsForConv(currentConvId, r.state.annotations);
         }
       }
       reanchorAll(false);
@@ -2533,7 +2794,10 @@
       closeToolbar();
       const wasOpen = Boolean(popoverEl);
       closePopover();
-      const liveAnn = annotations.find((a) => a.id === ann.id) || ann;
+      const targetCid = opts.conversationId || ann.conversationId || currentConvId;
+      const targetConvEl = opts.convEl || findPaneForConvId(targetCid)?.convEl || getActivePane()?.convEl || null;
+      const popOpts = { conversationId: targetCid, convEl: targetConvEl };
+      const liveAnn = getAnnotationsForConv(targetCid).find((a) => a.id === ann.id) || ann;
       const curStyle = effectiveStyle(liveAnn);
 
       const pop = el('div', {
@@ -2553,13 +2817,13 @@
           title: `切换颜色：${c.label}`,
         });
         b.addEventListener('click', async () => {
-          const res = await rpc.call('update', { conversationId: currentConvId, annotationId: liveAnn.id, color: c.id });
-          annotations = res.state.annotations;
+          const res = await rpc.call('update', { conversationId: targetCid, annotationId: liveAnn.id, color: c.id });
+          setAnnotationsForConv(targetCid, res.state.annotations);
           reanchorAll(false);
           applyHighlights();
           scheduleOverlays();
           await refreshOpenViews();
-          openExistingPopover(res.annotation, anchorRect);
+          openExistingPopover(res.annotation, anchorRect, popOpts);
         });
         swatches.appendChild(b);
       }
@@ -2569,16 +2833,16 @@
       const brushDd = buildBrushDropdown(curStyle, {
         onPickCurrent: async (st) => {
           setCachedStyle(liveAnn.id, st);
-          const res = await rpc.call('update', { conversationId: currentConvId, annotationId: liveAnn.id, style: st });
-          annotations = res.state.annotations;
+          const res = await rpc.call('update', { conversationId: targetCid, annotationId: liveAnn.id, style: st });
+          setAnnotationsForConv(targetCid, res.state.annotations);
           reanchorAll(false);
           applyHighlights();
           renderOverlaysNow();
           await refreshOpenViews();
-          openExistingPopover(res.annotation, anchorRect);
+          openExistingPopover(res.annotation, anchorRect, popOpts);
         },
         onPickDefault: () => {
-          openExistingPopover(liveAnn, anchorRect);
+          openExistingPopover(liveAnn, anchorRect, popOpts);
         },
       });
       left.appendChild(brushDd.wrap);
@@ -2594,21 +2858,21 @@
       resolveBtn.appendChild(svgIcon('check', 14));
       resolveBtn.addEventListener('click', async () => {
         const res = await rpc.call('update', {
-          conversationId: currentConvId,
+          conversationId: targetCid,
           annotationId: liveAnn.id,
           resolved: !liveAnn.resolved,
         });
-        annotations = res.state.annotations;
+        setAnnotationsForConv(targetCid, res.state.annotations);
         renderMarginBadges();
         await refreshOpenViews();
-        openExistingPopover(res.annotation, anchorRect);
+        openExistingPopover(res.annotation, anchorRect, popOpts);
       });
       acts.appendChild(resolveBtn);
 
       const sendBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '复用官方 Quote 胶囊发给 Agent' });
       sendBtn.appendChild(svgIcon('send', 13));
       sendBtn.addEventListener('click', () => {
-        sendSingleToAgent(liveAnn);
+        sendSingleToAgent(liveAnn, { convEl: targetConvEl });
         closePopover();
       });
       acts.appendChild(sendBtn);
@@ -2622,7 +2886,7 @@
 
       const delBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', 'data-danger': '1', title: '删除此标记（支持撤销）' });
       delBtn.appendChild(svgIcon('trash', 13));
-      delBtn.addEventListener('click', () => deleteWithUndo(liveAnn, currentConvId));
+      delBtn.addEventListener('click', () => deleteWithUndo(liveAnn, targetCid));
       acts.appendChild(delBtn);
 
       const closeBtn = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: '关闭' });
@@ -2653,20 +2917,20 @@
               const saveRow = el('div', { class: 'ag-ann-form-footer' });
               saveRow.style.marginTop = '6px';
               const cancelBtn = el('button', { type: 'button', class: 'ag-ann-btn' }, '取消');
-              cancelBtn.addEventListener('click', () => openExistingPopover(liveAnn, anchorRect));
+              cancelBtn.addEventListener('click', () => openExistingPopover(liveAnn, anchorRect, popOpts));
               const okBtn = el('button', { type: 'button', class: 'ag-ann-btn ag-ann-btn-primary' }, '保存');
               const commitEdit = async () => {
                 const nextBody = editTa.value.trim();
                 if (!nextBody) return;
                 const res = await rpc.call('updateComment', {
-                  conversationId: currentConvId,
+                  conversationId: targetCid,
                   annotationId: liveAnn.id,
                   commentId: cmt.id,
                   body: nextBody,
                 });
-                annotations = res.state.annotations;
+                setAnnotationsForConv(targetCid, res.state.annotations);
                 await refreshOpenViews();
-                openExistingPopover(res.annotation, anchorRect);
+                openExistingPopover(res.annotation, anchorRect, popOpts);
               };
               okBtn.addEventListener('click', commitEdit);
               editTa.addEventListener('keydown', (ev) => {
@@ -2686,14 +2950,14 @@
           const delCmt = el('button', { type: 'button', class: 'ag-ann-link-btn', 'data-danger': '1' }, '删除');
           delCmt.addEventListener('click', async () => {
             const res = await rpc.call('deleteComment', {
-              conversationId: currentConvId,
+              conversationId: targetCid,
               annotationId: liveAnn.id,
               commentId: cmt.id,
             });
-            annotations = res.state.annotations;
+            setAnnotationsForConv(targetCid, res.state.annotations);
             renderMarginBadges();
             await refreshOpenViews();
-            openExistingPopover(res.annotation, anchorRect);
+            openExistingPopover(res.annotation, anchorRect, popOpts);
           });
           ops.appendChild(delCmt);
           meta.appendChild(ops);
@@ -2717,14 +2981,14 @@
         const body = ta.value.trim();
         if (!body) return;
         const res = await rpc.call('addComment', {
-          conversationId: currentConvId,
+          conversationId: targetCid,
           annotationId: liveAnn.id,
           body,
         });
-        annotations = res.state.annotations;
+        setAnnotationsForConv(targetCid, res.state.annotations);
         renderMarginBadges();
         await refreshOpenViews();
-        openExistingPopover(res.annotation, anchorRect);
+        openExistingPopover(res.annotation, anchorRect, popOpts);
       };
       addBtn.addEventListener('click', submitReply);
       ta.addEventListener('keydown', (ev) => {
@@ -2779,7 +3043,8 @@
       }
       const fallbackText = fallbackLines.join('\n');
       suppressNativeQuoteObserverUntil = Date.now() + 650;
-      const res = insertQuoteItemsIntoComposer([item], fallbackText);
+      const targetConvEl = opts.convEl || getActivePane()?.convEl || null;
+      const res = insertQuoteItemsIntoComposer([item], fallbackText, targetConvEl);
       if (res.ok) {
         if (res.mode === 'native-quote') {
           showToast(opts.savedToo ? '已保存并插入官方 Quote 胶囊' : '已复用官方 Quote 胶囊填入输入框');
@@ -2810,7 +3075,7 @@
       });
       const fallbackText = fallbackLines.join('\n');
       suppressNativeQuoteObserverUntil = Date.now() + 650;
-      const res = insertQuoteItemsIntoComposer(items, fallbackText);
+      const res = insertQuoteItemsIntoComposer(items, fallbackText, getActivePane()?.convEl || null);
       if (res.ok) {
         showToast(
           res.mode === 'native-quote'
@@ -2859,30 +3124,42 @@
     }
 
     function jumpToAnnotation(ann, opts = {}) {
-      let entry = resolvedEntries.find((x) => x.annotation.id === ann.id);
+      const targetCid = opts.conversationId || ann.conversationId || '';
+      const findEntry = () =>
+        allResolvedEntries.find((x) => x.annotation.id === ann.id && (!targetCid || x.conversationId === targetCid)) ||
+        allResolvedEntries.find((x) => x.annotation.id === ann.id);
+      let entry = findEntry();
       if (!entry) {
         reanchorAll(true);
-        entry = resolvedEntries.find((x) => x.annotation.id === ann.id);
+        entry = findEntry();
       }
       if (!entry?.range) {
         showToast('该原文当前不在页面视口中（可能已被折叠）');
         return;
       }
+      const pane = visiblePanes.find((p) => p.convEl === entry.convEl);
+      if (pane) activatePane(pane);
       jumpToRange(entry.range);
       if (opts.noPopover) return;
       setTimeout(() => {
         try {
           const r = entry.range.getBoundingClientRect();
-          openExistingPopover(entry.annotation, r, opts);
+          openExistingPopover(entry.annotation, r, {
+            ...opts,
+            conversationId: entry.conversationId,
+            convEl: entry.convEl,
+          });
         } catch {}
       }, 240);
     }
 
     function navigateToConversation(targetConvId, ann) {
       if (!targetConvId) return;
-      if (targetConvId === currentConvId) {
+      const mountedPane = findPaneForConvId(targetConvId);
+      if (mountedPane) {
+        activatePane(mountedPane);
         closeWideHub();
-        if (ann) jumpToAnnotation(ann);
+        if (ann) jumpToAnnotation({ ...ann, conversationId: targetConvId });
         return;
       }
       if (ann) {
@@ -3096,8 +3373,8 @@
             annotationId: ann.id,
             resolved: !ann.resolved,
           });
-          if (targetCid === currentConvId) {
-            annotations = res.state.annotations;
+          if (isConvMounted(targetCid)) {
+            setAnnotationsForConv(targetCid, res.state.annotations);
             renderMarginBadges();
           }
           await refreshOpenViews();
@@ -3461,7 +3738,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       updHead.appendChild(el('span', { class: 'ag-ann-set-label' }, '插件版本与自动更新'));
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '1.8.0'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '1.8.1'}`);
       updHead.appendChild(updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, '数据与设置独立持久化在用户数据目录，升级或重装均不丢失。');
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -3572,7 +3849,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'notify') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '1.8.0';
+      const curVer = updateStatus.currentVersion || BOOT.version || '1.8.1';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       sc.updDesc.textContent =
         updateStatus.message ||
@@ -3984,8 +4261,6 @@
     }
 
     function captureCurrentSelection() {
-      const conv = getConversationRoot();
-      if (!conv) return null;
       const sel = win.getSelection?.();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
       const text = String(sel.toString() || '').trim();
@@ -3994,16 +4269,31 @@
       const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
       const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
       if (!startEl || !endEl) return null;
-      if (!conv.contains(startEl) || !conv.contains(endEl)) return null;
+
+      let pane = findPaneForNode(startEl);
+      if (!pane || !pane.convEl) {
+        const fallbackConv = getConversationRoot(activePaneEl);
+        if (!fallbackConv || !fallbackConv.contains(startEl) || !fallbackConv.contains(endEl)) return null;
+        pane = { convEl: fallbackConv, conversationId: getConversationId(fallbackConv) };
+      } else if (!pane.convEl.contains(startEl) || !pane.convEl.contains(endEl)) {
+        return null;
+      }
+
       if (startEl.closest?.(EDITABLE_SEL) || endEl.closest?.(EDITABLE_SEL)) return null;
       if (startEl.closest?.(QUOTE_PILL_SEL) || endEl.closest?.(QUOTE_PILL_SEL)) return null;
       if (startEl.closest?.(`#${PORTAL_ID}`) || endEl.closest?.(`#${PORTAL_ID}`)) return null;
 
-      const anchor = Anchor.captureAnchorFromRange(range, conv);
+      const anchor = Anchor.captureAnchorFromRange(range, pane.convEl);
       if (!anchor) return null;
       const rect = pickBestSelectionRect(range);
       if (!rect || (rect.width === 0 && rect.height === 0)) return null;
-      return { range: range.cloneRange(), anchor, rect };
+      return {
+        range: range.cloneRange(),
+        anchor,
+        rect,
+        conversationId: pane.conversationId || currentConvId,
+        convEl: pane.convEl,
+      };
     }
 
     async function handleSelectionSettled(fromKeyboard = false) {
@@ -4013,9 +4303,13 @@
         closeToolbar();
         return;
       }
+      const targetPane = visiblePanes.find((p) => p.convEl === captured.convEl);
+      if (targetPane) activatePane(targetPane);
+      const targetCid = captured.conversationId || currentConvId;
+
       if (settings.autoHighlight && !fromKeyboard) {
         // Avoid duplicating an already-highlighted exact span; open its Popover instead!
-        const dup = annotations.find(
+        const dup = getAnnotationsForConv(targetCid).find(
           (a) =>
             a.anchor?.exact === captured.anchor.exact &&
             Math.abs((a.anchor?.textOffset ?? -1) - (captured.anchor.textOffset ?? -1)) <= 4
@@ -4024,7 +4318,7 @@
           try {
             win.getSelection?.()?.removeAllRanges?.();
           } catch {}
-          openExistingPopover(dup, captured.rect);
+          openExistingPopover(dup, captured.rect, { conversationId: targetCid, convEl: captured.convEl });
           return;
         }
         pendingSelection = captured;
@@ -4038,9 +4332,10 @@
 
     // Passive, non-intrusive fallback jump when clicking a Quote pill whose native scroll didn't move
     function handleQuotePillFallbackJump(pillEl) {
-      const conv = getConversationRoot();
+      const pane = findPaneForNode(pillEl) || getActivePane();
+      const conv = pane?.convEl || getConversationRoot(activePaneEl);
       if (!conv) return;
-      const beforeSnaps = collectScrollSnapshot();
+      const beforeSnaps = collectScrollSnapshot(conv);
       const beforeWinY = win.scrollY || 0;
       const pillText = extractQuotePillContent(pillEl);
       if (!pillText || pillText.length < 2) return;
@@ -4050,6 +4345,8 @@
       cleaned = cleaned.replace(/^```[a-zA-Z0-9_+-]*\n([\s\S]*?)\n```$/, '$1').trim();
       if (!cleaned) return;
 
+      const paneEntries = pane?.resolvedEntries || resolvedEntries;
+
       setTimeout(() => {
         if (destroyed) return;
         // If Antigravity's native Quote jump ALREADY scrolled ANY container or window, do NOTHING!
@@ -4058,8 +4355,8 @@
           if (Math.abs((s.node.scrollTop ?? 0) - s.top) > 12) return;
         }
 
-        // 1. Prefer matching an already-anchored annotation in this conversation
-        const matchedEntry = resolvedEntries.find(
+        // 1. Prefer matching an already-anchored annotation in this pane
+        const matchedEntry = paneEntries.find(
           (e) =>
             e.annotation.anchor?.exact === cleaned ||
             (cleaned.length >= 6 && e.annotation.anchor?.exact?.includes(cleaned)) ||
@@ -4070,7 +4367,7 @@
           return;
         }
 
-        // 2. Fallback: search the conversation DOM top-down (skipping text inside the clicked pill itself!)
+        // 2. Fallback: search this pane's DOM top-down (skipping text inside the clicked pill itself!)
         const idx = Anchor.buildTextIndex(conv);
         const range = Anchor.resolveAnchorToRange({ exact: cleaned, prefix: '', suffix: '', textOffset: -1 }, idx, doc);
         if (range) {
@@ -4084,76 +4381,182 @@
 
     async function syncConversation(force = false) {
       if (destroyed) return;
-      const nextCid = getConversationId();
-      const proj = getProjectMeta();
-      currentProjectId = proj.projectId;
-      currentProjectName = proj.projectName;
+      const roots = getVisibleConversationRoots();
+      const prevByEl = new Map(visiblePanes.map((p) => [p.convEl, p]));
 
-      if (!force && nextCid === currentConvId) {
+      // Determine active pane: respect explicit host focus change; otherwise preserve user's last interacted pane
+      let nextActiveEl = activePaneEl && roots.includes(activePaneEl) ? activePaneEl : null;
+      const focusedConv = doc.querySelector('[data-tiling-pane][data-focused="true"] [data-testid="conversation-view"]');
+      if (focusedConv && roots.includes(focusedConv) && (focusedConv !== lastFocusedConvEl || !nextActiveEl)) {
+        nextActiveEl = focusedConv;
+      }
+      lastFocusedConvEl = focusedConv && roots.includes(focusedConv) ? focusedConv : null;
+      if (!nextActiveEl) {
+        nextActiveEl = getConversationRoot(null);
+      }
+
+      const nextPanes = roots.map((convEl) => {
+        const cid = getConversationIdForRoot(convEl, roots.length);
+        const proj = getProjectMetaForRoot(convEl);
+        const prev = prevByEl.get(convEl);
+        return {
+          convEl,
+          paneEl: getPaneContainer(convEl),
+          conversationId: cid,
+          title: getConversationTitleForRoot(convEl, cid),
+          projectId: proj.projectId,
+          projectName: proj.projectName,
+          resolvedEntries: prev && prev.conversationId === cid ? prev.resolvedEntries : [],
+        };
+      });
+
+      const activePane = nextPanes.find((p) => p.convEl === nextActiveEl) || nextPanes[0] || null;
+      const nextCid = activePane?.conversationId || '';
+      const layoutSig = `${nextPanes.map((p) => p.conversationId).join('|')}::${nextCid}::${nextPanes.length}`;
+      const mountedCids = Array.from(new Set(nextPanes.map((p) => p.conversationId).filter(Boolean)));
+      const needsFetchCids = force
+        ? mountedCids
+        : mountedCids.filter((cid) => !convAnnotationsById.has(cid));
+
+      const domChanged =
+        nextPanes.length !== visiblePanes.length ||
+        nextPanes.some((p, idx) => visiblePanes[idx]?.convEl !== p.convEl || visiblePanes[idx]?.conversationId !== p.conversationId);
+
+      visiblePanes = nextPanes;
+      activePaneEl = activePane?.convEl || null;
+      currentProjectId = activePane?.projectId || '';
+      currentProjectName = activePane?.projectName || '';
+
+      if (!force && !domChanged && layoutSig === lastLayoutSig && needsFetchCids.length === 0) {
         positionFab();
         return;
       }
+
+      const activeChanged = nextCid !== currentConvId;
       currentConvId = nextCid;
-      closeToolbar();
-      closePopover();
-      clearHoverFocus();
+      lastLayoutSig = layoutSig;
+
+      if (activeChanged) {
+        closeToolbar();
+        closePopover();
+        clearHoverFocus();
+      }
       observeConversationDom();
 
-      if (!currentConvId) {
+      if (mountedCids.length === 0) {
         annotations = [];
         resolvedEntries = [];
+        allResolvedEntries = [];
         clearHighlightBuckets();
-        if (paintLayerEl) paintLayerEl.textContent = '';
+        if (paintLayerEl) {
+          paintLayerEl.textContent = '';
+          paintLayerEl.style.display = 'none';
+        }
         renderFab();
         renderMarginBadges();
         if (drawerOpen) updateDrawer();
         return;
       }
-      try {
-        const res = await rpc.call('list', { conversationId: currentConvId });
-        if (currentConvId !== nextCid) return;
-        annotations = Array.isArray(res?.annotations) ? res.annotations : [];
-        if (annotations.length > 0 && currentProjectId && !res?.projectId) {
-          rpc
-            .call('syncMeta', {
-              conversationId: currentConvId,
-              conversationTitle: getConversationTitle(),
-              projectId: currentProjectId,
-              projectName: currentProjectName,
-            })
-            .catch(() => {});
-        }
-      } catch {
-        annotations = [];
+
+      if (needsFetchCids.length > 0) {
+        const reqId = ++syncSeq;
+        await Promise.all(
+          needsFetchCids.map(async (cid) => {
+            try {
+              const res = await rpc.call('list', { conversationId: cid });
+              if (destroyed || reqId !== syncSeq) return;
+              const list = Array.isArray(res?.annotations) ? res.annotations : [];
+              convAnnotationsById.set(cid, list);
+              const pInfo = visiblePanes.find((p) => p.conversationId === cid);
+              if (list.length > 0 && pInfo?.projectId && !res?.projectId) {
+                rpc
+                  .call('syncMeta', {
+                    conversationId: cid,
+                    conversationTitle: pInfo.title || getConversationTitleForRoot(pInfo.convEl, cid),
+                    projectId: pInfo.projectId,
+                    projectName: pInfo.projectName,
+                  })
+                  .catch(() => {});
+              }
+            } catch {
+              if (!convAnnotationsById.has(cid)) convAnnotationsById.set(cid, []);
+            }
+          })
+        );
+        if (destroyed || reqId !== syncSeq) return;
       }
+
+      annotations = getAnnotationsForConv(currentConvId);
       renderFab();
       reanchorAll(true);
       await refreshOpenViews();
     }
 
     function observeConversationDom() {
-      if (convObserver) {
-        convObserver.disconnect();
-        convObserver = null;
-      }
-      const conv = getConversationRoot();
-      if (!conv || typeof MutationObserver !== 'function') return;
-      convObserver = new MutationObserver((mutations) => {
-        if (annotations.length === 0) return;
-        let hasExternal = false;
-        for (let i = 0; i < mutations.length; i++) {
-          if (!mutations[i].target?.closest?.(`#${PORTAL_ID}`)) {
-            hasExternal = true;
-            break;
-          }
+      if (typeof MutationObserver !== 'function') return;
+      const liveSet = new Set(visiblePanes.map((p) => p.convEl).filter(Boolean));
+      for (const [node, obs] of paneObservers.entries()) {
+        if (!liveSet.has(node)) {
+          try {
+            obs.disconnect();
+          } catch {}
+          paneObservers.delete(node);
         }
-        if (!hasExternal) return;
-        const now = Date.now();
-        const burst = now - lastMutationTs < 140;
-        lastMutationTs = now;
-        scheduleReanchor(burst ? 420 : 180);
-      });
-      convObserver.observe(conv, { childList: true, subtree: true, characterData: true });
+      }
+      for (const pane of visiblePanes) {
+        const conv = pane.convEl;
+        if (!conv || paneObservers.has(conv)) continue;
+        const obs = new MutationObserver((mutations) => {
+          const hasAnyAnns = visiblePanes.some((p) => getAnnotationsForConv(p.conversationId).length > 0);
+          if (!hasAnyAnns) return;
+          let hasExternal = false;
+          for (let i = 0; i < mutations.length; i++) {
+            if (!mutations[i].target?.closest?.(`#${PORTAL_ID}`)) {
+              hasExternal = true;
+              break;
+            }
+          }
+          if (!hasExternal) return;
+          const now = Date.now();
+          const burst = now - lastMutationTs < 140;
+          lastMutationTs = now;
+          scheduleReanchor(burst ? 420 : 180);
+        });
+        obs.observe(conv, { childList: true, subtree: true, characterData: true });
+        paneObservers.set(conv, obs);
+      }
+
+      // Track split-pane divider resizes smoothly without relying only on window resize
+      if (typeof ResizeObserver === 'function') {
+        if (paneResizeObserver) {
+          try {
+            paneResizeObserver.disconnect();
+          } catch {}
+        }
+        paneResizeObserver = new ResizeObserver(() => scheduleOverlays());
+        for (const pane of visiblePanes) {
+          if (pane.convEl) paneResizeObserver.observe(pane.convEl);
+        }
+      }
+
+      // Immediately detect adding/removing horizontal or vertical split panes under [data-split-root]
+      const splitRoot = doc.querySelector('[data-split-root]') || visiblePanes[0]?.paneEl?.parentElement || null;
+      if (splitRoot && splitRoot !== observedSplitRoot) {
+        if (splitRootObserver) {
+          try {
+            splitRootObserver.disconnect();
+          } catch {}
+        }
+        observedSplitRoot = splitRoot;
+        splitRootObserver = new MutationObserver(() => {
+          if (splitSyncTimer) clearTimeout(splitSyncTimer);
+          splitSyncTimer = setTimeout(() => {
+            splitSyncTimer = null;
+            syncConversation(false);
+          }, 80);
+        });
+        splitRootObserver.observe(splitRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id', 'data-focused'] });
+      }
     }
 
     function bindEvents() {
@@ -4161,6 +4564,8 @@
         if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
         if (detectNativeSelectionAction(ev)) return;
         if (ev.target?.closest?.(QUOTE_PILL_SEL)) return;
+        const pane = findPaneForNode(ev.target);
+        if (pane) activatePane(pane);
         if (selectionTimer) clearTimeout(selectionTimer);
         selectionTimer = setTimeout(() => handleSelectionSettled(false), 55);
       });
@@ -4173,23 +4578,35 @@
         }
       });
 
+      listen(doc, 'focusin', (ev) => {
+        if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        const pane = findPaneForNode(ev.target);
+        if (pane) activatePane(pane);
+      }, true);
+
       // Layer 1: Observe native Quote ⌘L & Side Question ⌘E on window capture across pointerdown, mousedown & click
       const onNativeActionEvent = (ev) => {
         const nativeAction = detectNativeSelectionAction(ev);
         if (!nativeAction) return false;
         const cap = captureCurrentSelection() || pendingSelection;
         const snap = cap?.anchor ? { ...cap.anchor } : null;
-        scheduleCancelAutoForNativeAction(nativeAction, snap);
+        scheduleCancelAutoForNativeAction(nativeAction, snap, cap?.conversationId || currentConvId, cap?.convEl || null);
         return true;
       };
 
       listen(win, 'pointerdown', (ev) => {
-        onNativeActionEvent(ev);
+        if (onNativeActionEvent(ev)) return;
+        if (!ev.target?.closest?.(`#${PORTAL_ID}`)) {
+          const pane = findPaneForNode(ev.target);
+          if (pane) activatePane(pane);
+        }
       }, true);
 
       listen(win, 'mousedown', (ev) => {
         if (onNativeActionEvent(ev)) return;
         if (ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        const pane = findPaneForNode(ev.target);
+        if (pane) activatePane(pane);
         clearHoverFocus();
         closeToolbar();
         if (popoverEl && !popoverEl.contains(ev.target)) {
@@ -4215,7 +4632,12 @@
           if (lk === 'l' || lk === 'e') {
             const cap = captureCurrentSelection() || pendingSelection;
             const snap = cap?.anchor ? { ...cap.anchor } : null;
-            scheduleCancelAutoForNativeAction(lk === 'e' ? 'side' : 'quote', snap);
+            scheduleCancelAutoForNativeAction(
+              lk === 'e' ? 'side' : 'quote',
+              snap,
+              cap?.conversationId || currentConvId,
+              cap?.convEl || null
+            );
           }
         }
       }, true);
@@ -4227,27 +4649,28 @@
 
         if (Date.now() - lastAutoHighlightTs < 60) return;
 
-        const conv = getConversationRoot();
-        if (!conv || !conv.contains(ev.target)) return;
+        const pane = findPaneForNode(ev.target);
+        if (!pane || !pane.convEl || !pane.convEl.contains(ev.target)) return;
         if (ev.target.closest?.(INTERACTIVE_SKIP_SEL)) return;
         const sel = win.getSelection?.();
         if (sel && !sel.isCollapsed && String(sel.toString() || '').trim().length > 0) return;
 
-        const hit = Anchor.hitTestPoint(ev.clientX, ev.clientY, resolvedEntries);
+        const hit = Anchor.hitTestPoint(ev.clientX, ev.clientY, pane.resolvedEntries || []);
         if (hit) {
-          openExistingPopover(hit.annotation, hit.rect);
+          activatePane(pane);
+          openExistingPopover(hit.annotation, hit.rect, { conversationId: pane.conversationId, convEl: pane.convEl });
         }
       });
 
       listen(doc, 'mousemove', (ev) => {
-        if (hubOpen || popoverEl || toolbarEl || ev.buttons !== 0 || resolvedEntries.length === 0) {
+        if (hubOpen || popoverEl || toolbarEl || ev.buttons !== 0 || allResolvedEntries.length === 0) {
           if (activeHoverId || hoverTipEl) clearHoverFocus();
           return;
         }
         if (ev.target?.closest?.('.ag-ann-quick-del')) return;
         if (ev.target?.closest?.(`#${PORTAL_ID}`)) return;
-        const conv = getConversationRoot();
-        if (!conv || !conv.contains(ev.target)) {
+        const hoveredPane = findPaneForNode(ev.target);
+        if (!hoveredPane || !hoveredPane.convEl?.contains(ev.target)) {
           if (activeHoverId && !quickDelAutoTimer) scheduleClearHoverFocus(200);
           else if (hoverTipEl) closeHoverTip();
           return;
@@ -4260,9 +4683,13 @@
           hoverMoveTimer = setTimeout(() => {
             hoverMoveTimer = null;
             if (hubOpen || popoverEl || toolbarEl) return;
-            const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, resolvedEntries);
+            const pane = findPaneForPoint(lastMouseX, lastMouseY) || hoveredPane;
+            const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, pane?.resolvedEntries || allResolvedEntries);
             if (hit) {
-              setHoverFocus(hit.annotation, hit.rect);
+              setHoverFocus(hit.annotation, hit.rect, {
+                conversationId: pane?.conversationId || hit.conversationId,
+                convEl: pane?.convEl || hit.convEl,
+              });
             } else if (activeHoverId && !pointerOnQuickDel) {
               // If newly auto-highlighted & cursor is still right near the tiny × button, keep it stable!
               const qRect = quickDelEl?.getBoundingClientRect?.();
@@ -4277,7 +4704,8 @@
         hoverTimer = setTimeout(() => {
           hoverTimer = null;
           if (hubOpen || popoverEl || toolbarEl) return;
-          const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, resolvedEntries);
+          const pane = findPaneForPoint(lastMouseX, lastMouseY) || hoveredPane;
+          const hit = Anchor.hitTestPoint(lastMouseX, lastMouseY, pane?.resolvedEntries || allResolvedEntries);
           if (hit && hit.annotation.comments?.length > 0) {
             showHoverTip(hit.annotation, hit.rect);
           } else if (hoverTipEl) {
@@ -4321,7 +4749,7 @@
           }
         }
 
-        // Instant keyboard delete (D / Backspace / Delete) while hovering a highlight or right after auto-highlighting!
+        // Instant keyboard delete (D / Backspace / Delete) while hovering a highlight in ANY pane or right after auto-highlighting!
         if (
           activeHoverId &&
           !hubOpen &&
@@ -4334,11 +4762,13 @@
         ) {
           const k = ev.key.toLowerCase();
           if (k === 'd' || ev.key === 'Backspace' || ev.key === 'Delete') {
-            const targetAnn = annotations.find((a) => a.id === activeHoverId);
+            const targetCid = activeHoverEntry?.conversationId || currentConvId;
+            const targetAnn =
+              getAnnotationsForConv(targetCid).find((a) => a.id === activeHoverId) || activeHoverEntry?.annotation;
             if (targetAnn) {
               ev.preventDefault();
               clearHoverFocus();
-              deleteWithUndo(targetAnn, currentConvId);
+              deleteWithUndo(targetAnn, targetCid);
               return;
             }
           }
@@ -4385,7 +4815,7 @@
         if (hoverTipEl) closeHoverTip();
         if (drawerOpen) positionDrawerTop();
         if (activeHoverId && quickDelEl) {
-          const entry = resolvedEntries.find((e) => e.annotation.id === activeHoverId);
+          const entry = activeHoverEntry || allResolvedEntries.find((e) => e.annotation.id === activeHoverId);
           const rect = entry ? pickLastLineRect(entry.range) : null;
           if (rect) {
             const pos = clampPosition(rect.right - 6, rect.top - 10, 18, 18);
@@ -4413,10 +4843,13 @@
 
     function onExternalState(convId, state) {
       if (destroyed) return;
-      if (convId === currentConvId && state) {
-        annotations = Array.isArray(state.annotations) ? state.annotations : [];
-        reanchorAll(true);
-        renderFab();
+      if (convId && state) {
+        const list = Array.isArray(state.annotations) ? state.annotations : [];
+        setAnnotationsForConv(convId, list);
+        if (isConvMounted(convId)) {
+          reanchorAll(true);
+          renderFab();
+        }
       }
       refreshOpenViews().catch(() => {});
     }
@@ -4434,7 +4867,15 @@
       if (portalEl) portalEl.remove();
       if (styleEl) styleEl.remove();
       clearHighlightBuckets();
-      if (convObserver) convObserver.disconnect();
+      for (const obs of paneObservers.values()) {
+        try {
+          obs.disconnect();
+        } catch {}
+      }
+      paneObservers.clear();
+      if (paneResizeObserver) paneResizeObserver.disconnect();
+      if (splitRootObserver) splitRootObserver.disconnect();
+      if (splitSyncTimer) clearTimeout(splitSyncTimer);
       if (themeObserver) themeObserver.disconnect();
       stopAutoCancelDomWatch();
       if (convPollTimer) clearInterval(convPollTimer);
@@ -4456,7 +4897,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '1.8.0',
+      version: BOOT.version || '1.8.1',
       destroy,
       syncConversation,
       reanchorAll,
@@ -4469,8 +4910,11 @@
         conversationId: currentConvId,
         projectId: currentProjectId,
         projectName: currentProjectName,
+        visiblePaneCount: visiblePanes.length,
+        visibleConversationIds: visiblePanes.map((p) => p.conversationId),
         count: annotations.length,
         resolvedCount: resolvedEntries.length,
+        allResolvedCount: allResolvedEntries.length,
         reanchorRuns,
         drawerOpen,
         drawerSettingsOpen,

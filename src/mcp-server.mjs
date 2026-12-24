@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const SERVER_INFO = {
   name: 'chat-annotator',
-  version: '1.8.0',
+  version: '1.8.1',
 };
 
 const PROTOCOL_VERSION = '2024-11-05';
