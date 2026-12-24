@@ -42,10 +42,16 @@ jobs:
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "Version ${PKG_NAME}@${PKG_VER} is already published on npm; skipping duplicate publish."
+          else
+            if [ -n "$NPM_TOKEN" ]; then
+              npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+            fi
+            npm publish --provenance --access public
           fi
-          npm publish --provenance --access public
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
