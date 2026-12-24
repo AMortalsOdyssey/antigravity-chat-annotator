@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInjector } from '../../src/injector.mjs';
 import { createHostConversationClient } from '../../src/host-conversations.mjs';
 import { createDesktopPinManager } from '../../src/desktop-pin.mjs';
+import { maybePromptBareHostRelaunch } from '../../src/host-bootstrap.mjs';
 import { resolveDataDir } from '../../src/store.mjs';
 import { createUpdateService, CHECK_TTL_MS } from '../../src/updater.mjs';
 
@@ -111,6 +112,20 @@ function boot() {
   injector.start(3500);
   log(`[chat-annotator] daemon started (pid=${process.pid}, store=${injector.store.rootDir}, hostSync=${hostConversations.isConfigured()})`);
 
+  // Standalone onboarding: if Antigravity was launched bare (without --remote-debugging-port=0) and Obsidian Prism is not active,
+  // offer a single polite one-time relaunch prompt per host PID so new users get zero-friction canvas highlights.
+  const runBareHostCheck = () => {
+    try {
+      maybePromptBareHostRelaunch({ dataDir: DATA_DIR, log });
+    } catch (err) {
+      log(`[chat-annotator] bare-host check skipped: ${err?.message || err}`);
+    }
+  };
+  const initialBareHostTimer = setTimeout(runBareHostCheck, 6_000);
+  initialBareHostTimer.unref?.();
+  const periodicBareHostTimer = setInterval(runBareHostCheck, 45_000);
+  periodicBareHostTimer.unref?.();
+
   // Background fail-safe sync of archived/deleted host conversations + updated titles
   const runHostStatusSync = async () => {
     try {
@@ -148,6 +163,8 @@ function boot() {
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearTimeout(initialBareHostTimer);
+    clearInterval(periodicBareHostTimer);
     clearTimeout(initialHostSyncTimer);
     clearInterval(periodicHostSyncTimer);
     clearTimeout(initialUpdTimer);

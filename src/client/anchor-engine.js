@@ -222,6 +222,148 @@
     }
   }
 
+  function readReactFiber(el) {
+    if (!el || typeof el !== 'object') return null;
+    try {
+      const keys = Object.keys(el);
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i].startsWith('__reactFiber')) return el[keys[i]];
+      }
+    } catch {}
+    return null;
+  }
+
+  function readTurnStepStartFromFiber(turnEl) {
+    let f = readReactFiber(turnEl);
+    for (let d = 0; d < 8 && f; d++) {
+      const c = f.memoizedProps?.container;
+      const start = c?.stepRange?.startIndex;
+      if (Number.isInteger(start) && start >= 0) return start;
+      f = f.return;
+    }
+    return -1;
+  }
+
+  function readNavigatorTurnsFromFiber(convView) {
+    const nav = convView?.querySelector?.('[data-testid="conversation-navigator"]');
+    if (!nav) return null;
+    let f = readReactFiber(nav);
+    for (let d = 0; d < 10 && f; d++) {
+      const mp = f.memoizedProps;
+      if (mp && Array.isArray(mp.turns) && mp.turns.length > 0) {
+        return {
+          turns: mp.turns,
+          navigateTo: typeof mp.navigateTo === 'function' ? mp.navigateTo : null,
+        };
+      }
+      f = f.return;
+    }
+    return null;
+  }
+
+  function detectAnchorContext(range, rootEl) {
+    const out = {};
+    try {
+      const sEl = range.startContainer?.nodeType === 1 ? range.startContainer : range.startContainer?.parentElement;
+      if (!sEl || !rootEl) return out;
+
+      // 1. Detect if selection sits inside a collapsible/details panel
+      if (sEl.closest?.('details, [data-testid="worked-for-collapsible"], [data-testid="step-plan-chip"]')) {
+        out.insideCollapsible = true;
+      }
+
+      // 2. Locate enclosing turn container
+      let turnEl = sEl.closest?.('[data-turn-index]') || null;
+      if (turnEl) {
+        const directIdx = Number(turnEl.getAttribute('data-turn-index'));
+        if (Number.isInteger(directIdx) && directIdx >= 0) out.turnIndex = directIdx;
+      }
+
+      const convView = rootEl.closest?.('[data-testid="conversation-view"]') || rootEl;
+      const listEl = rootEl.querySelector?.('.flex.flex-col.gap-y-3') || null;
+      if (!turnEl && listEl && listEl.contains?.(sEl)) {
+        let cur = sEl;
+        while (cur && cur.parentElement && cur.parentElement !== listEl) {
+          cur = cur.parentElement;
+        }
+        if (cur && cur.parentElement === listEl) turnEl = cur;
+      }
+
+      // 2a. Priority 1: Exact Antigravity React fiber stepRange.startIndex <-> navigator turns[] mapping
+      // Works accurately at ANY scroll position (even in the middle of a 100-turn conversation)!
+      const navData = readNavigatorTurnsFromFiber(convView);
+      if (navData?.turns?.length) {
+        out.turnTotal = navData.turns.length;
+        const stepStart = turnEl ? readTurnStepStartFromFiber(turnEl) : -1;
+        if (stepStart >= 0) {
+          out.stepIndex = stepStart;
+          if (out.turnIndex === undefined) {
+            let matchedIdx = -1;
+            for (let i = 0; i < navData.turns.length; i++) {
+              const tStart = Number(navData.turns[i]?.startStepIndex);
+              if (!Number.isInteger(tStart)) continue;
+              if (tStart === stepStart) {
+                matchedIdx = i;
+                break;
+              }
+              if (tStart < stepStart) matchedIdx = i;
+              else break;
+            }
+            if (matchedIdx >= 0) out.turnIndex = matchedIdx;
+          }
+        }
+      }
+
+      // 2b. Priority 2: Pure DOM fallback via conversation-navigator-turn maxTurnIdx - turnsAfter
+      if (out.turnIndex === undefined && turnEl && listEl && convView) {
+        const navTurns = convView.querySelectorAll?.('[data-testid="conversation-navigator-turn"][data-turn-index]');
+        if (navTurns && navTurns.length > 0) {
+          let maxTurnIdx = -1;
+          for (let i = 0; i < navTurns.length; i++) {
+            const v = Number(navTurns[i].getAttribute('data-turn-index'));
+            if (Number.isInteger(v) && v > maxTurnIdx) maxTurnIdx = v;
+          }
+          if (maxTurnIdx >= 0) {
+            if (out.turnTotal === undefined) out.turnTotal = maxTurnIdx + 1;
+            const kids = Array.from(listEl.children || []);
+            const myIdx = kids.indexOf(turnEl);
+            if (myIdx >= 0) {
+              let turnsAfter = 0;
+              for (let j = myIdx + 1; j < kids.length; j++) {
+                if (kids[j].querySelector?.('[data-testid="user-message"]')) turnsAfter += 1;
+              }
+              out.turnIndex = Math.max(0, maxTurnIdx - turnsAfter);
+            }
+          }
+        }
+      }
+
+      // 3. Nearest preceding Markdown heading inside the same turn container
+      const headingScope = turnEl || rootEl;
+      const headings = headingScope.querySelectorAll?.('h1, h2, h3, h4');
+      if (headings && headings.length > 0) {
+        let nearest = '';
+        for (let i = 0; i < headings.length; i++) {
+          const h = headings[i];
+          if (h.contains?.(sEl)) {
+            nearest = String(h.textContent || '').replace(/\s+/g, ' ').trim();
+            break;
+          }
+          if (typeof h.compareDocumentPosition === 'function') {
+            const pos = h.compareDocumentPosition(sEl);
+            if (pos & 4) {
+              nearest = String(h.textContent || '').replace(/\s+/g, ' ').trim();
+            } else if (pos & 2) {
+              break;
+            }
+          }
+        }
+        if (nearest) out.sectionTitle = nearest.slice(0, 100);
+      }
+    } catch {}
+    return out;
+  }
+
   function captureAnchorFromRange(range, rootEl, existingIndex) {
     if (!range || !rootEl) return null;
     const index = existingIndex || buildTextIndex(rootEl);
@@ -254,6 +396,7 @@
     const prefix = index.fullText.slice(Math.max(0, startOff - CONTEXT_LEN), startOff).replace(/\u200B/g, '');
     const suffix = index.fullText.slice(endOff, Math.min(index.fullText.length, endOff + CONTEXT_LEN)).replace(/\u200B/g, '');
     const codeCtx = detectCodeContext(range, rootEl);
+    const navCtx = detectAnchorContext(range, rootEl);
 
     return {
       exact,
@@ -261,6 +404,7 @@
       suffix,
       textOffset: startOff,
       ...(codeCtx || {}),
+      ...navCtx,
     };
   }
 
@@ -426,6 +570,7 @@
     CONTEXT_LEN,
     buildTextIndex,
     offsetToDomPoint,
+    detectAnchorContext,
     captureAnchorFromRange,
     resolveAnchorToSpan,
     resolveAnchorToRange,

@@ -351,6 +351,35 @@
   .card[data-color="cobalt"] { border-left-color: var(--cobalt); }
   .card[data-color="coral"] { border-left-color: var(--coral); }
   .card[data-resolved="1"] { opacity: 0.62; }
+  .card-session {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--text-muted);
+    min-width: 0;
+  }
+  .card-session-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .turn-pill {
+    flex-shrink: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
   .quote {
     font-size: 13px;
     line-height: 1.55;
@@ -799,7 +828,7 @@ async function copyText(text) {
   }
 }
 
-const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.5.4' }, {});
+const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.6.0' }, {});
 
 function applySnapshot(data) {
   if (!data || typeof data !== 'object') return;
@@ -1068,6 +1097,26 @@ function renderStream() {
       card.className = 'card';
       card.dataset.color = ann.color;
       card.dataset.resolved = ann.resolved ? '1' : '0';
+
+      const sessTitle = ann.conversationTitle || grp.conversationTitle || '';
+      const tIdx = ann.anchor?.turnIndex;
+      const hasTurn = Number.isInteger(tIdx) && tIdx >= 0;
+      if (sessTitle || hasTurn) {
+        const sRow = document.createElement('div');
+        sRow.className = 'card-session';
+        sRow.title = (grp.projectName ? grp.projectName + ' / ' : '') + sessTitle + (hasTurn ? ' · #' + (tIdx + 1) : '');
+        const sName = document.createElement('span');
+        sName.className = 'card-session-name';
+        sName.textContent = sessTitle;
+        sRow.appendChild(sName);
+        if (hasTurn) {
+          const tp = document.createElement('span');
+          tp.className = 'turn-pill';
+          tp.textContent = '#' + (tIdx + 1);
+          sRow.appendChild(tp);
+        }
+        card.appendChild(sRow);
+      }
 
       const q = document.createElement('div');
       q.className = 'quote';

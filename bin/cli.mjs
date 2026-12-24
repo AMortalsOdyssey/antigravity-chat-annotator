@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createAnnotationStore, resolveDataDir, writeJsonAtomicSync } from '../src/store.mjs';
 import { createUpdateService } from '../src/updater.mjs';
 import { readCdpPort, resolvePortFilePath } from '../src/cdp-client.mjs';
+import { getCdpDiagnostics, removeHostLauncher, setupHostLauncher } from '../src/host-bootstrap.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,7 +33,12 @@ export function resolvePluginInstallDir(overrideDir = null) {
   return path.join(os.homedir(), '.gemini', 'config', 'plugins', 'chat-annotator');
 }
 
-export function installPlugin({ sourceDir = SOURCE_ROOT, targetDir = resolvePluginInstallDir() } = {}) {
+export function installPlugin({
+  sourceDir = SOURCE_ROOT,
+  targetDir = resolvePluginInstallDir(),
+  setupLauncher = false,
+  dataDir = null,
+} = {}) {
   const src = path.resolve(sourceDir);
   const dst = path.resolve(targetDir);
   fs.mkdirSync(dst, { recursive: true, mode: 0o755 });
@@ -64,24 +70,50 @@ export function installPlugin({ sourceDir = SOURCE_ROOT, targetDir = resolvePlug
   }
 
   const plugin = JSON.parse(fs.readFileSync(path.join(dst, 'plugin.json'), 'utf8'));
+  let launcher = null;
+  if (setupLauncher) {
+    try {
+      launcher = setupHostLauncher({ dataDir });
+    } catch (err) {
+      launcher = { ok: false, error: err?.message || String(err) };
+    }
+  }
   return {
     ok: true,
     version: plugin.version,
     pluginDir: dst,
-    dataDir: resolveDataDir(),
+    dataDir: resolveDataDir(dataDir),
+    launcher,
   };
 }
 
-export function uninstallPlugin({ targetDir = resolvePluginInstallDir(), purgeData = false, dataDir = null } = {}) {
+export function uninstallPlugin({
+  targetDir = resolvePluginInstallDir(),
+  purgeData = false,
+  dataDir = null,
+  cleanupLauncher = false,
+} = {}) {
   const dst = path.resolve(targetDir);
   const data = resolveDataDir(dataDir);
+  let launcherRemoved = false;
+  if (cleanupLauncher) {
+    try {
+      launcherRemoved = Boolean(removeHostLauncher({ dataDir: data })?.removed);
+    } catch {}
+  }
   if (fs.existsSync(dst)) {
     fs.rmSync(dst, { recursive: true, force: true });
   }
   if (purgeData && fs.existsSync(data)) {
     fs.rmSync(data, { recursive: true, force: true });
   }
-  return { ok: true, removedPluginDir: dst, purgedData: Boolean(purgeData), preservedDataDir: purgeData ? null : data };
+  return {
+    ok: true,
+    removedPluginDir: dst,
+    purgedData: Boolean(purgeData),
+    preservedDataDir: purgeData ? null : data,
+    launcherRemoved,
+  };
 }
 
 export function runDoctor({ pluginDir = resolvePluginInstallDir(), dataDir = null } = {}) {
@@ -105,6 +137,7 @@ export function runDoctor({ pluginDir = resolvePluginInstallDir(), dataDir = nul
       }
     }
   } catch {}
+  const cdpDiag = getCdpDiagnostics({ dataDir: store.rootDir, cdpPort });
   return {
     nodeVersion: process.version,
     installed,
@@ -117,6 +150,9 @@ export function runDoctor({ pluginDir = resolvePluginInstallDir(), dataDir = nul
     comments: projects.totals.commentCount,
     cdpPortFile: portFile,
     cdpPort,
+    launcherConfigured: cdpDiag.launcherConfigured,
+    bareHostRunning: cdpDiag.bareHostRunning,
+    cdpSetupHint: cdpDiag.cdpSetupHint,
     daemonPid,
     daemonAlive,
   };
@@ -125,9 +161,22 @@ export function runDoctor({ pluginDir = resolvePluginInstallDir(), dataDir = nul
 async function main() {
   const [cmd = 'help', ...rest] = process.argv.slice(2);
   if (cmd === 'install') {
-    const res = installPlugin();
+    const noLauncher = rest.includes('--no-launcher');
+    const res = installPlugin({ setupLauncher: !noLauncher });
     console.log(`✅ Chat Annotator v${res.version} installed at: ${res.pluginDir}`);
     console.log(`   User data directory (preserved across upgrades/reinstalls): ${res.dataDir}`);
+    if (res.launcher?.ok && res.launcher.launcherPath) {
+      console.log(`   Standalone launcher ready (adds --remote-debugging-port=0): ${res.launcher.launcherPath}`);
+    } else if (res.launcher?.ok && res.launcher.patchedShortcuts?.length) {
+      console.log(`   Updated ${res.launcher.patchedShortcuts.length} Antigravity shortcut(s) with --remote-debugging-port=0.`);
+    }
+    const cdpPort = readCdpPort();
+    if (!cdpPort) {
+      const diag = getCdpDiagnostics({ dataDir: res.dataDir, cdpPort: null });
+      if (diag.cdpSetupHint) {
+        console.log(`   ℹ️ CDP port not active yet — ${diag.cdpSetupHint}`);
+      }
+    }
     console.log('   Enable or reload Chat Annotator in Antigravity Plugins Manager if not already active.');
     return;
   }
@@ -150,8 +199,9 @@ async function main() {
   }
   if (cmd === 'uninstall') {
     const purgeData = rest.includes('--purge-data');
-    const res = uninstallPlugin({ purgeData });
+    const res = uninstallPlugin({ purgeData, cleanupLauncher: true });
     console.log(`✅ Removed plugin directory: ${res.removedPluginDir}`);
+    if (res.launcherRemoved) console.log('   Cleaned up standalone Chat Annotator launcher / shortcut flag.');
     if (res.purgedData) console.log('⚠️ User data directory was also removed (--purge-data).');
     else console.log(`💾 User annotations & settings preserved at: ${res.preservedDataDir}`);
     return;
@@ -172,7 +222,7 @@ async function main() {
   console.log(`Antigravity Chat Annotator CLI
 
 Usage:
-  npx antigravity-chat-annotator install                Install plugin into ~/.gemini/config/plugins/chat-annotator
+  npx antigravity-chat-annotator install [--no-launcher] Install plugin + standalone CDP launcher (~/.gemini/config/plugins/chat-annotator)
   npx antigravity-chat-annotator update                 Check npm registry, verify SHA-512 integrity, and upgrade safely
   npx antigravity-chat-annotator uninstall [--purge-data] Remove plugin (preserves user data unless --purge-data)
   npx antigravity-chat-annotator backup [file.json]     Export full JSON backup of annotations & settings

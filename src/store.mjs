@@ -133,6 +133,10 @@ function normalizeCodeLang(raw) {
     .slice(0, 24);
 }
 
+function isUuidLike(str) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str || '').trim());
+}
+
 function normalizeAnchor(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('anchor object is required');
   const exact = clipText(raw.exact, MAX_EXACT_LEN).replace(/\u200B/g, '');
@@ -141,6 +145,23 @@ function normalizeAnchor(raw) {
   const suffix = clipText(raw.suffix || '', MAX_CONTEXT_LEN).replace(/\u200B/g, '');
   const textOffset = Number.isFinite(Number(raw.textOffset)) ? Math.max(0, Math.floor(Number(raw.textOffset))) : -1;
   const blockHint = clipText(raw.blockHint || '', 120).trim();
+  const sectionTitle = clipText(raw.sectionTitle || '', 120).trim();
+  const rawTurn = raw.turnIndex;
+  const turnIndex =
+    rawTurn !== undefined && rawTurn !== null && rawTurn !== '' && Number.isInteger(Number(rawTurn)) && Number(rawTurn) >= 0
+      ? Number(rawTurn)
+      : -1;
+  const rawStep = raw.stepIndex;
+  const stepIndex =
+    rawStep !== undefined && rawStep !== null && rawStep !== '' && Number.isInteger(Number(rawStep)) && Number(rawStep) >= 0
+      ? Number(rawStep)
+      : -1;
+  const rawTurnTotal = raw.turnTotal;
+  const turnTotal =
+    rawTurnTotal !== undefined && rawTurnTotal !== null && rawTurnTotal !== '' && Number.isInteger(Number(rawTurnTotal)) && Number(rawTurnTotal) >= 1
+      ? Number(rawTurnTotal)
+      : -1;
+  const insideCollapsible = Boolean(raw.insideCollapsible);
   const contextType = raw.contextType === 'code' ? 'code' : 'prose';
   const codeLang = contextType === 'code' ? normalizeCodeLang(raw.codeLang) : '';
   return {
@@ -149,6 +170,11 @@ function normalizeAnchor(raw) {
     suffix,
     textOffset,
     ...(blockHint ? { blockHint } : {}),
+    ...(turnIndex >= 0 ? { turnIndex } : {}),
+    ...(stepIndex >= 0 ? { stepIndex } : {}),
+    ...(turnTotal >= 1 ? { turnTotal } : {}),
+    ...(sectionTitle ? { sectionTitle } : {}),
+    ...(insideCollapsible ? { insideCollapsible: true } : {}),
     ...(contextType === 'code' ? { contextType: 'code', ...(codeLang ? { codeLang } : {}) } : {}),
   };
 }
@@ -561,8 +587,11 @@ export function createAnnotationStore({
       changed = true;
     }
     if (proj.projectName && proj.projectName !== conv.projectName) {
-      conv.projectName = proj.projectName;
-      changed = true;
+      // Never let a raw UUID projectId fallback overwrite an already-known human project name
+      if (!isUuidLike(proj.projectName) || !conv.projectName || isUuidLike(conv.projectName)) {
+        conv.projectName = proj.projectName;
+        changed = true;
+      }
     }
     return changed;
   }
@@ -846,6 +875,7 @@ export function createAnnotationStore({
     color,
     style,
     resolved,
+    anchorPatch,
     conversationTitle,
     projectId,
     projectName,
@@ -861,6 +891,13 @@ export function createAnnotationStore({
         else delete ann.style;
       }
       if (resolved !== undefined) ann.resolved = Boolean(resolved);
+      if (anchorPatch && typeof anchorPatch === 'object' && ann.anchor) {
+        const merged = { ...ann.anchor };
+        for (const k of ['turnIndex', 'stepIndex', 'turnTotal', 'sectionTitle', 'insideCollapsible']) {
+          if (anchorPatch[k] !== undefined) merged[k] = anchorPatch[k];
+        }
+        ann.anchor = normalizeAnchor(merged);
+      }
       applyConvMetadata(conv, { conversationTitle, projectId, projectName });
       ann.updatedAt = new Date().toISOString();
       saveConversation(conv);

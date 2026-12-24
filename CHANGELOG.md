@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.6.0 — 独立零门槛冷启动引导、长会话精确 `turnIndex` 导航直达与全入口 Session Name 展示
+
+### 核心能力升级与问题修复
+- **独立零门槛冷启动（不依赖 Obsidian Prism）**：
+  - 新增跨平台零依赖模块 `src/host-bootstrap.mjs` 并接入 CLI 与守护进程：`install` 默认自动为 macOS 创建不改官方签名的无损启动器 `~/Applications/Antigravity (Chat Annotator).app`、为 Windows 桌面/开始菜单快捷方式补全 `--remote-debugging-port=0`、为 Linux 创建 `.desktop` 入口（`--no-launcher` 可跳过，`uninstall` 自动还原）；守护进程检测到裸启动且未安装 Obsidian Prism 时每进程最多弹出一次温和重启引导，与 Obsidian Prism 零冲突静默共存。
+- **长会话精确 `turnIndex` 记录、老标记自动回填与 O(1) 导航直达**：
+  - 修复超长分页会话中点击早期标记提示「该原文当前未展开或不在视口中」的问题：每个新标记精确采集与官方左侧导航同源的 `turnIndex`、`stepIndex`、`turnTotal`、`sectionTitle` 与 `insideCollapsible`，已存在老标记命中解析后自动回填。
+  - 跳转升级为多阶段自动定位：优先展开匹配的闭合 `<details>`，其次经 Antigravity 左侧导航 O(1) 直达对应轮次（跨章节自动展开章节组），无 `turnIndex` 的老标记先按创建时间戳快查再平滑渐进触发 `Load older messages`（带实时进度与取消按钮），同步支持跨会话直达长会话早期标记。
+  - 在抽屉、宽屏总览、弹层与 MCP App 卡片展示 `#N` 轮次徽标，并在左侧导航条旁以零 DOM 侵入浮层点亮对应轮次的语义色高亮圆点。
+- **全入口标记展示 Session Name & 自动纠偏项目名**：
+  - 为抽屉（「本会话 / 本项目 / 全部」）、宽屏总览、原文弹层、悬浮提示与 MCP App 的每条标记卡片顶部新增单行省略 Session Name；优先从顶栏面包屑与侧栏项目头提取干净的 `projectName` 与 `conversationTitle`，并自动自愈历史 UUID 项目名。
+
 ## v2.5.4 — 启用 npm OIDC 溯源自动发布 & 修复 Windows CI 原子写入压测阈值
 
 ### 发布工程与跨平台 CI 加固

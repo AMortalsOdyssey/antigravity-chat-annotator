@@ -32,6 +32,13 @@ npx antigravity-chat-annotator uninstall
 
 安装完成后，在 Antigravity 的 **Plugins Manager** 中启用 **Chat Annotator**（若已启用会自动热重载）。
 
+### 独立零门槛冷启动（无需安装 Obsidian Prism）
+
+本插件**完全独立、零外部依赖**。自 Antigravity `v2.33.0` 起，官方客户端需要带 `--remote-debugging-port=0` 启动以开放本地画布桥接端口，插件内置了两层自动化引导（如本机已安装 Obsidian Prism 会自动静默共存、不重复弹窗）：
+
+1. **自动配置无损启动入口**：`install` 会自动在 macOS 创建不改官方签名的无损包装启动器 `~/Applications/Antigravity (Chat Annotator).app`，在 Windows 自动为桌面/开始菜单的 `Antigravity` 快捷方式补全 `--remote-debugging-port=0`，在 Linux 创建 `.desktop` 入口（传 `--no-launcher` 可跳过，`uninstall` 会自动清理还原）。
+2. **首次裸启动一键引导**：若守护进程检测到 Antigravity 未带调试端口运行，会针对当前进程最多弹出一次温和确认窗，点击「温和重启并启用」即可自动优雅重启并激活画布高亮（也可随时手动运行 `open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0`）。
+
 ## 核心特性
 
 - **极简「点标高亮」默认模式 + 4 种笔刷（支持切换「划过即高亮」）**：默认「点标高亮」模式下日常双击、划选复制与原生引用零打扰，仅在选区右上角浮现 `26×26px`（`42×42px` 扩展热区）迷你标记钮，点一下即用默认颜色与笔刷高亮；支持在抽屉设置（`⚙`）或小窗下拉（`▾`）中一键切换「点标高亮 / 划过即高亮」及**背景色 / 柔和水彩笔 / 下划线 / 波浪线** 4 种笔刷，并支持横/纵向并排分屏多窗格同步高亮。

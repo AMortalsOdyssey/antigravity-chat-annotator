@@ -240,6 +240,13 @@
       toastQuoteBatch: (n) => `已插入 ${n} 条 Quote 胶囊与评论`,
       toastPlainBatch: '已打包填入输入框',
       toastNotVisible: '该原文当前未展开或不在视口中',
+      toastLoadingHistory: (shown, total) =>
+        shown && total ? `正在加载更早历史并定位原文 (${shown}/${total})…` : '正在加载更早历史并定位原文…',
+      toastNotFoundHistory: '未在历史记录中找到原文（可能已被压缩或回滚）',
+      toastJumpCancelled: '已取消定位',
+      cancelBtn: '取消',
+      turnTag: (n) => `#${n}`,
+      turnTip: (n) => `第 ${n} 轮`,
       toastOpenSidebar: (title) => `请从左侧栏打开「${title}」，打开后将自动定位`,
     },
     en: {
@@ -447,6 +454,13 @@
       toastQuoteBatch: (n) => `Inserted ${n} Quote pills`,
       toastPlainBatch: 'Pasted batch feedback into composer',
       toastNotVisible: 'Source text is not currently visible in view',
+      toastLoadingHistory: (shown, total) =>
+        shown && total ? `Loading earlier messages to locate quote (${shown}/${total})…` : 'Loading earlier messages to locate quote…',
+      toastNotFoundHistory: 'Quote not found in loaded history (may have been compacted or reverted)',
+      toastJumpCancelled: 'Navigation cancelled',
+      cancelBtn: 'Cancel',
+      turnTag: (n) => `#${n}`,
+      turnTip: (n) => `Turn ${n}`,
       toastOpenSidebar: (title) => `Open "${title}" from the sidebar to jump there`,
     },
   };
@@ -571,6 +585,7 @@
     highlighter: 'M15.2 4.8l4 4L9.4 18.6 4.5 20l1.4-4.9L15.2 4.8z M12.8 7.2l4 4',
     archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
     unarchive: 'M21 8v13H3V8M1 3h22v5H1zM12 17v-6m-3 3l3-3 3 3',
+    session: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
     pin: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5V3h-9v2H8a1 1 0 0 1 1 1z',
   };
 
@@ -911,22 +926,57 @@
     return getConversationIdForRoot(conv, roots.length || 1);
   }
 
+  function isUuidLike(str) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str || '').trim());
+  }
+
+  function cleanSidebarTitle(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const firstLine = s.split(/\r?\n/)[0].trim();
+    return firstLine
+      .replace(/(?:\s+(?:[⌘⌃⌥⇧]+[0-9A-Za-z]|Ctrl\+\d+|\d+\s*(?:s|m|h|d|w|mo|y)(?:\s+ago)?|just now|刚刚|\d+\s*(?:秒|分钟|小时|天)前))+$/i, '')
+      .trim()
+      .slice(0, 120);
+  }
+
+  function readBreadcrumbMeta(convEl = null) {
+    const pane = getPaneContainer(convEl);
+    const scopes = [pane, doc].filter(Boolean);
+    for (const sc of scopes) {
+      const segs = Array.from(sc.querySelectorAll?.('[data-testid="breadcrumb-segment"]') || [])
+        .map((n) => String(n.textContent || '').trim())
+        .filter(Boolean);
+      if (segs.length >= 2) {
+        return { projectName: segs[0].slice(0, 120), sessionName: segs[segs.length - 1].slice(0, 120) };
+      }
+    }
+    return { projectName: '', sessionName: '' };
+  }
+
   function getConversationTitleForRoot(convEl = null, cid = '') {
     if (cid) {
       const escaped = String(cid).replace(/"/g, '\\"');
       const exactRow = doc.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${escaped}"]`);
-      const exactTitle = exactRow?.textContent?.trim();
-      if (exactTitle) return exactTitle.slice(0, 120);
+      const exactTitle = cleanSidebarTitle(exactRow?.innerText || exactRow?.textContent);
+      if (exactTitle) return exactTitle;
     }
     const pane = getPaneContainer(convEl);
     const paneHeader = pane?.querySelector?.('[data-testid*="conversation-title"], [data-testid*="pane-title"]');
-    const paneTitle = paneHeader?.textContent?.trim();
-    if (paneTitle) return paneTitle.slice(0, 120);
+    const paneTitle = cleanSidebarTitle(paneHeader?.textContent);
+    if (paneTitle) return paneTitle;
+    const bc = readBreadcrumbMeta(convEl);
+    if (bc.sessionName && (!cid || getVisibleConversationRoots().length <= 1 || pane)) {
+      return bc.sessionName;
+    }
     const selRow = doc.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
-    const rowTitle = selRow?.textContent?.trim();
-    if (rowTitle && (!cid || selRow?.getAttribute?.('data-cascade-id') === cid)) return rowTitle.slice(0, 120);
-    const title = String(doc.title || '').replace(/\s*[-—|]\s*Antigravity.*$/i, '').trim();
-    return title.slice(0, 120);
+    const rowTitle = cleanSidebarTitle(selRow?.innerText || selRow?.textContent);
+    if (rowTitle && (!cid || selRow?.getAttribute?.('data-cascade-id') === cid)) return rowTitle;
+    const title = String(doc.title || '')
+      .replace(/\s*[-—|]\s*Antigravity.*$/i, '')
+      .trim();
+    const parts = title.split(/\s+[-—]\s+/);
+    return (parts[0] || title).trim().slice(0, 120);
   }
 
   function getConversationTitle() {
@@ -973,11 +1023,32 @@
         projectId = (sp.get('project') || sp.get('workspace') || sp.get('folder') || '').trim();
       } catch {}
     }
-    if (!projectName && selRow) {
-      const group = selRow.closest?.('[data-project-id], [data-workspace-id], [data-testid*="project-group"], section');
-      const header = group?.querySelector?.('[data-testid*="project-name"], [data-testid*="project-title"], h2, h3, summary');
-      const hTxt = header?.textContent?.trim();
-      if (hTxt && hTxt.length <= 80) projectName = hTxt;
+    // Prefer friendly project name from top breadcrumb or sidebar project-header over raw UUID!
+    if (!projectName || isUuidLike(projectName)) {
+      const bc = readBreadcrumbMeta(conv);
+      if (bc.projectName && !isUuidLike(bc.projectName)) {
+        projectName = bc.projectName;
+      }
+    }
+    if ((!projectName || isUuidLike(projectName)) && selRow) {
+      let cur = selRow.parentElement;
+      for (let depth = 0; depth < 6 && cur; depth++) {
+        const ph = cur.querySelector?.('[data-testid="project-header"]');
+        if (ph) {
+          const lbl = (ph.getAttribute?.('data-project-label') || ph.textContent || '').trim();
+          if (lbl && lbl.length <= 80 && !isUuidLike(lbl)) {
+            projectName = lbl;
+            break;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      if (!projectName || isUuidLike(projectName)) {
+        const group = selRow.closest?.('[data-project-id], [data-workspace-id], [data-testid*="project-group"], section');
+        const header = group?.querySelector?.('[data-testid*="project-name"], [data-testid*="project-title"], h2, h3, summary');
+        const hTxt = header?.textContent?.trim();
+        if (hTxt && hTxt.length <= 80 && !isUuidLike(hTxt)) projectName = hTxt;
+      }
     }
     if (!projectName && projectId) {
       const cleaned = projectId.replace(/^file:\/\//i, '').replace(/\/+$/, '');
@@ -1392,10 +1463,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.5.4', latestVersion: BOOT.version || '2.5.4', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.0', latestVersion: BOOT.version || '2.6.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.5.4' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.0' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1535,6 +1606,11 @@
             else delete ann.style;
           }
           if (params.resolved !== undefined) ann.resolved = Boolean(params.resolved);
+          if (params.anchorPatch && typeof params.anchorPatch === 'object' && ann.anchor) {
+            for (const k of ['turnIndex', 'stepIndex', 'turnTotal', 'sectionTitle', 'insideCollapsible']) {
+              if (params.anchorPatch[k] !== undefined) ann.anchor[k] = params.anchorPatch[k];
+            }
+          }
           ann.updatedAt = now;
           c.updatedAt = now;
           saveAll(db);
@@ -1864,7 +1940,10 @@
     let hubOpen = false;
     let pendingSelection = null;
     let pendingJump = null;
+    let activeJumpToken = 0;
+    let jumpInFlight = false;
     const pendingMirrorKeys = new Set();
+    const backfilledAnchorIds = new Set();
 
     let styleEl = null;
     let portalEl = null;
@@ -1926,8 +2005,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.5.4',
-      latestVersion: BOOT.version || '2.5.4',
+      currentVersion: BOOT.version || '2.6.0',
+      latestVersion: BOOT.version || '2.6.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -1955,11 +2034,14 @@
       if (convAnnotationsById.has(cid)) convAnnotationsById.delete(cid);
       convAnnotationsById.set(cid, arr);
       if (meta && typeof meta === 'object') {
+        const prevMeta = convMetaById.get(cid);
         if (convMetaById.has(cid)) convMetaById.delete(cid);
         convMetaById.set(cid, {
           archived: Boolean(meta.archived),
           hostStatus: meta.hostStatus || 'active',
           convArchived: Boolean(meta.convArchived ?? (meta.archived || meta.hostStatus === 'archived' || meta.hostStatus === 'deleted')),
+          conversationTitle: meta.conversationTitle || prevMeta?.conversationTitle || '',
+          projectName: meta.projectName || prevMeta?.projectName || '',
         });
       }
       // Evict oldest unmounted conversation caches beyond MAX_CACHED_CONVS
@@ -1980,7 +2062,24 @@
     }
 
     function getConvMeta(cid) {
-      return convMetaById.get(cid) || { archived: false, hostStatus: 'active', convArchived: false };
+      return convMetaById.get(cid) || { archived: false, hostStatus: 'active', convArchived: false, conversationTitle: '', projectName: '' };
+    }
+
+    function getSessionNameForAnnotation(ann, targetCid = '', convEl = null) {
+      const cid = targetCid || ann?.conversationId || currentConvId;
+      const explicit = cleanSidebarTitle(ann?.conversationTitle);
+      if (explicit) return explicit;
+      const metaTitle = cleanSidebarTitle(getConvMeta(cid)?.conversationTitle);
+      if (metaTitle) return metaTitle;
+      const pane = convEl ? visiblePanes.find((p) => p.convEl === convEl) : findPaneForConvId(cid);
+      const paneTitle = cleanSidebarTitle(pane?.title || (pane?.convEl ? getConversationTitleForRoot(pane.convEl, cid) : ''));
+      if (paneTitle) return paneTitle;
+      if (cid === currentConvId) {
+        const liveTitle = cleanSidebarTitle(getConversationTitle());
+        if (liveTitle) return liveTitle;
+      }
+      if (cid && cid !== '__active_view__' && !cid.startsWith('__pane_')) return cid.slice(0, 8);
+      return '';
     }
 
     function toggleCollapsedGroup(cid) {
@@ -2375,6 +2474,7 @@
 
       applyHighlights();
       renderOverlaysNow();
+      scheduleBackfillTurnIndices(flat);
 
       if (pendingJump) {
         if (Date.now() > pendingJump.expiresAt) {
@@ -2383,7 +2483,8 @@
           const hit = allResolvedEntries.find(
             (e) => e.conversationId === pendingJump.conversationId && e.annotation.id === pendingJump.annotation.id
           );
-          if (hit) {
+          const mountedTargetPane = findPaneForConvId(pendingJump.conversationId);
+          if (hit || (mountedTargetPane && convAnnotationsById.has(pendingJump.conversationId))) {
             const target = pendingJump.annotation;
             const targetCid = pendingJump.conversationId;
             pendingJump = null;
@@ -2399,7 +2500,42 @@
         const ann = allResolvedEntries[i].annotation;
         if (effectiveStyle(ann) === 'watercolor' || (ann.comments && ann.comments.length > 0)) return true;
       }
+      for (let i = 0; i < visiblePanes.length; i++) {
+        const list = getAnnotationsForConv(visiblePanes[i].conversationId);
+        if (list.some((a) => Number.isInteger(a.anchor?.turnIndex) && a.anchor.turnIndex >= 0)) return true;
+      }
       return false;
+    }
+
+    function scheduleBackfillTurnIndices(entries) {
+      if (destroyed || !Array.isArray(entries) || entries.length === 0) return;
+      if (typeof Anchor.detectAnchorContext !== 'function') return;
+      for (let i = 0; i < entries.length; i++) {
+        const item = entries[i];
+        const ann = item?.annotation;
+        if (!ann || !item.range || !item.convEl) continue;
+        if (Number.isInteger(ann.anchor?.turnIndex) && ann.anchor.turnIndex >= 0) continue;
+        const key = `${item.conversationId}:${ann.id}`;
+        if (backfilledAnchorIds.has(key)) continue;
+        const ctx = Anchor.detectAnchorContext(item.range, item.convEl);
+        if (!Number.isInteger(ctx?.turnIndex) || ctx.turnIndex < 0) continue;
+        backfilledAnchorIds.add(key);
+        ann.anchor = { ...ann.anchor, ...ctx };
+        rpc
+          .call('update', {
+            conversationId: item.conversationId,
+            annotationId: ann.id,
+            anchorPatch: ctx,
+          })
+          .then(() => {
+            if (destroyed) return;
+            renderMarginBadges();
+            if (drawerOpen) updateDrawer();
+          })
+          .catch(() => {
+            backfilledAnchorIds.delete(key);
+          });
+      }
     }
 
     function scheduleReanchor(delayMs = 240) {
@@ -2849,6 +2985,13 @@
       head.appendChild(el('span', null, L.hoverHead(colorLabel(ann.color), ann.comments.length)));
       head.appendChild(el('span', null, L.hoverHint));
       tip.appendChild(head);
+      const hoverSess = getSessionNameForAnnotation(ann, ann.conversationId || currentConvId);
+      if (hoverSess) {
+        const sRow = el('div', { class: 'ag-ann-pop-session', title: hoverSess });
+        sRow.appendChild(svgIcon('session', 11));
+        sRow.appendChild(el('span', null, hoverSess));
+        tip.appendChild(sRow);
+      }
 
       const latest = ann.comments[ann.comments.length - 1];
       const prefix = latest.author === 'agent' ? L.agentPrefix : '';
@@ -2868,7 +3011,10 @@
     function renderMarginBadges() {
       if (!marginLayerEl) return;
       const anyCommented = allResolvedEntries.some((it) => (it.annotation.comments?.length || 0) > 0);
-      if (visiblePanes.length === 0 || !anyCommented) {
+      const anyTurnIndexed = visiblePanes.some((p) =>
+        getAnnotationsForConv(p.conversationId).some((a) => Number.isInteger(a.anchor?.turnIndex) && a.anchor.turnIndex >= 0)
+      );
+      if (visiblePanes.length === 0 || (!anyCommented && !anyTurnIndexed)) {
         if (marginLayerHasBadges) {
           marginLayerEl.textContent = '';
           marginLayerHasBadges = false;
@@ -2877,6 +3023,63 @@
       }
       marginLayerEl.textContent = '';
       let renderedCount = 0;
+
+      // 1. Left Navigator Rail subtle highlight dots (zero-DOM-mutation mirror of turnIndex marks)
+      for (const pane of visiblePanes) {
+        const conv = pane.convEl;
+        if (!conv || conv.isConnected === false) continue;
+        const list = getAnnotationsForConv(pane.conversationId);
+        const turnColors = new Map();
+        for (const a of list) {
+          const tIdx = a.anchor?.turnIndex;
+          if (!Number.isInteger(tIdx) || tIdx < 0) continue;
+          if (!turnColors.has(tIdx)) turnColors.set(tIdx, a.color || 'amber');
+        }
+        if (turnColors.size === 0) continue;
+
+        const convView = conv.closest?.('[data-testid="conversation-view"]') || conv;
+        const nav = convView.querySelector?.('[data-testid="conversation-navigator"]');
+        if (!nav) continue;
+        const navRect = nav.getBoundingClientRect();
+        if (navRect.width <= 0 || navRect.height <= 0) continue;
+
+        // Build chapter range mapping so highlights in collapsed chapters also show a dot on their chapter bar!
+        const groups = Array.from(nav.querySelectorAll?.('[data-testid="conversation-navigator-group"]') || []);
+        const groupRanges = [];
+        let cursor = 0;
+        for (const g of groups) {
+          const m = String(g.getAttribute?.('aria-label') || '').match(/(\d+)\s*turns?/i);
+          const cnt = m ? Number(m[1]) : 0;
+          if (cnt > 0) {
+            groupRanges.push({ el: g, start: cursor, end: cursor + cnt - 1 });
+            cursor += cnt;
+          }
+        }
+
+        const paintedGroupEls = new Set();
+        for (const [tIdx, color] of turnColors.entries()) {
+          let targetBtn = nav.querySelector?.(`[data-testid="conversation-navigator-turn"][data-turn-index="${tIdx}"]`);
+          if (!targetBtn) {
+            const grp = groupRanges.find((gr) => tIdx >= gr.start && tIdx <= gr.end);
+            if (grp && !paintedGroupEls.has(grp.el)) {
+              paintedGroupEls.add(grp.el);
+              targetBtn = grp.el;
+            }
+          }
+          if (!targetBtn) continue;
+          const r = targetBtn.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0 || r.bottom < 30 || r.top > win.innerHeight - 10) continue;
+          const dot = el('span', {
+            class: 'ag-ann-nav-dot',
+            'data-color': color,
+            'aria-hidden': 'true',
+          });
+          dot.style.left = `${Math.round(r.right - 5)}px`;
+          dot.style.top = `${Math.round(r.top + r.height / 2 - 3)}px`;
+          marginLayerEl.appendChild(dot);
+          renderedCount += 1;
+        }
+      }
 
       for (const pane of visiblePanes) {
         const conv = pane.convEl;
@@ -4500,6 +4703,22 @@
 
       head.appendChild(acts);
       pop.appendChild(head);
+      const popSessionName = getSessionNameForAnnotation(liveAnn, targetCid, targetConvEl);
+      const popTurnIdx = liveAnn.anchor?.turnIndex;
+      if (popSessionName || (Number.isInteger(popTurnIdx) && popTurnIdx >= 0)) {
+        const secHint = liveAnn.anchor?.sectionTitle ? ` · ${liveAnn.anchor.sectionTitle}` : '';
+        const turnHint = Number.isInteger(popTurnIdx) && popTurnIdx >= 0 ? ` · ${L.turnTip(popTurnIdx + 1)}` : '';
+        const sessBar = el('div', {
+          class: 'ag-ann-pop-session',
+          title: `${popSessionName}${turnHint}${secHint}`,
+        });
+        sessBar.appendChild(svgIcon('session', 11));
+        sessBar.appendChild(el('span', { class: 'ag-ann-card-session-name' }, popSessionName || ''));
+        if (Number.isInteger(popTurnIdx) && popTurnIdx >= 0) {
+          sessBar.appendChild(el('span', { class: 'ag-ann-turn-pill', title: L.turnTip(popTurnIdx + 1) }, L.turnTag(popTurnIdx + 1)));
+        }
+        pop.appendChild(sessBar);
+      }
       pop.appendChild(el('div', { class: 'ag-ann-pop-quote', 'data-color': liveAnn.color }, liveAnn.anchor.exact));
 
       if (liveAnn.comments && liveAnn.comments.length > 0) {
@@ -4719,6 +4938,150 @@
       showToast(tr().toastCopiedMd);
     }
 
+    function cancelActiveJump(showFeedback = false) {
+      if (!jumpInFlight) return false;
+      activeJumpToken += 1;
+      jumpInFlight = false;
+      if (showFeedback) showToast(tr().toastJumpCancelled, { durationMs: 1400 });
+      return true;
+    }
+
+    function normalizeCompactProbe(str) {
+      return String(str || '')
+        .replace(/\u200B/g, '')
+        .replace(/\s+/g, '')
+        .trim();
+    }
+
+    function textContainsProbe(haystack, exact) {
+      if (!haystack || !exact) return false;
+      if (haystack.includes(exact)) return true;
+      const probe = normalizeCompactProbe(exact).slice(0, 36);
+      if (!probe) return false;
+      return normalizeCompactProbe(haystack).includes(probe);
+    }
+
+    function openMatchingClosedDetails(convEl, exact) {
+      if (!convEl || !exact) return false;
+      const closed = convEl.querySelectorAll?.('details:not([open])');
+      if (!closed || closed.length === 0) return false;
+      let opened = false;
+      for (let i = 0; i < closed.length; i++) {
+        const d = closed[i];
+        if (textContainsProbe(d.textContent || '', exact)) {
+          d.open = true;
+          opened = true;
+        }
+      }
+      return opened;
+    }
+
+    function parseShowingProgress(ariaLabel) {
+      const m = String(ariaLabel || '').match(/(\d+)\s*(?:of|\/)\s*(\d+)/i);
+      if (!m) return { shown: 0, total: 0 };
+      return { shown: Number(m[1]) || 0, total: Number(m[2]) || 0 };
+    }
+
+    function sleepMs(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function waitForDomDelta(convEl, getBtn, prevLen, prevAria, token, maxWaitMs = 900) {
+      const deadline = Date.now() + maxWaitMs;
+      while (Date.now() < deadline) {
+        if (destroyed || token !== activeJumpToken) return false;
+        const curBtn = getBtn();
+        const curAria = curBtn ? curBtn.getAttribute?.('aria-label') || '' : '__gone__';
+        const curLen = (convEl?.textContent || '').length;
+        if (curLen !== prevLen || curAria !== prevAria) {
+          await sleepMs(45);
+          return true;
+        }
+        await sleepMs(45);
+      }
+      return false;
+    }
+
+    function readNavFiberTurns(convView) {
+      const nav = convView?.querySelector?.('[data-testid="conversation-navigator"]');
+      if (!nav) return null;
+      try {
+        const fk = Object.keys(nav).find((k) => k.startsWith('__reactFiber'));
+        let f = fk ? nav[fk] : null;
+        for (let d = 0; d < 10 && f; d++) {
+          const mp = f.memoizedProps;
+          if (mp && Array.isArray(mp.turns) && mp.turns.length > 0) return mp;
+          f = f.return;
+        }
+      } catch {}
+      return null;
+    }
+
+    function guessTurnIndexFromCreatedAt(convView, createdAtIso) {
+      if (!createdAtIso) return -1;
+      const targetMs = Date.parse(createdAtIso);
+      if (!Number.isFinite(targetMs)) return -1;
+      const mp = readNavFiberTurns(convView);
+      if (!mp?.turns?.length) return -1;
+      let best = -1;
+      for (let i = 0; i < mp.turns.length; i++) {
+        const tMs = Number(mp.turns[i]?.startTimeMs);
+        if (!Number.isFinite(tMs)) continue;
+        if (tMs <= targetMs) best = i;
+        else break;
+      }
+      return best;
+    }
+
+    async function tryNavigatorTurnJump(convView, convEl, turnIndex, token, stepIndex = -1) {
+      if (!convView || !Number.isInteger(turnIndex) || turnIndex < 0) return false;
+      const nav = convView.querySelector?.('[data-testid="conversation-navigator"]');
+      if (!nav) return false;
+
+      let turnBtn = nav.querySelector?.(`[data-testid="conversation-navigator-turn"][data-turn-index="${turnIndex}"]`);
+      if (!turnBtn) {
+        // Turn sits inside a collapsed chapter group button; match by chapter:<startStep> first if stepIndex known, else cumulative turn counts
+        const groups = Array.from(nav.querySelectorAll?.('[data-testid="conversation-navigator-group"]') || []);
+        let targetGroup = null;
+        if (Number.isInteger(stepIndex) && stepIndex >= 0) {
+          for (let i = 0; i < groups.length; i++) {
+            const gk = String(groups[i].getAttribute?.('data-group-key') || '');
+            const sm = gk.match(/^chapter:(\d+)$/);
+            if (!sm) continue;
+            const chStart = Number(sm[1]);
+            if (chStart <= stepIndex) targetGroup = groups[i];
+            else break;
+          }
+        }
+        if (!targetGroup) {
+          let cursor = 0;
+          for (const g of groups) {
+            const m = String(g.getAttribute?.('aria-label') || '').match(/(\d+)\s*turns?/i);
+            const count = m ? Number(m[1]) : 0;
+            if (count > 0 && turnIndex >= cursor && turnIndex < cursor + count) {
+              targetGroup = g;
+              break;
+            }
+            cursor += count;
+          }
+        }
+        if (targetGroup && typeof targetGroup.click === 'function') {
+          targetGroup.click();
+          const waitUntil = Date.now() + 650;
+          while (Date.now() < waitUntil && !destroyed && token === activeJumpToken) {
+            turnBtn = nav.querySelector?.(`[data-testid="conversation-navigator-turn"][data-turn-index="${turnIndex}"]`);
+            if (turnBtn) break;
+            await sleepMs(50);
+          }
+        }
+      }
+      if (!turnBtn || typeof turnBtn.click !== 'function') return false;
+      const prevLen = (convEl?.textContent || '').length;
+      turnBtn.click();
+      await waitForDomDelta(convEl, () => null, prevLen, '', token, 1050);
+      return true;
+    }
+
     function jumpToRange(range) {
       if (!range) return false;
       const targetEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
@@ -4730,24 +5093,28 @@
       return true;
     }
 
-    function jumpToAnnotation(ann, opts = {}) {
-      const targetCid = opts.conversationId || ann.conversationId || '';
-      const findEntry = () =>
-        allResolvedEntries.find((x) => x.annotation.id === ann.id && (!targetCid || x.conversationId === targetCid)) ||
-        allResolvedEntries.find((x) => x.annotation.id === ann.id);
-      let entry = findEntry();
-      if (!entry) {
-        reanchorAll(true);
-        entry = findEntry();
-      }
-      if (!entry?.range) {
-        showToast(tr().toastNotVisible);
-        return;
-      }
+    function finishJumpToEntry(entry, opts = {}, recenterAfterLoad = false) {
       const pane = visiblePanes.find((p) => p.convEl === entry.convEl);
       if (pane) activatePane(pane);
       jumpToRange(entry.range);
-      if (opts.noPopover) return;
+      if (recenterAfterLoad) {
+        // Re-assert scroll position after Antigravity's prepended-history layout settles
+        setTimeout(() => {
+          if (destroyed || !isRangeLive(entry.range)) return;
+          try {
+            const r = entry.range.getBoundingClientRect();
+            const vh = win.innerHeight || 800;
+            if (r.top < 40 || r.bottom > vh - 40) {
+              const targetEl =
+                entry.range.startContainer.nodeType === 1
+                  ? entry.range.startContainer
+                  : entry.range.startContainer.parentElement;
+              targetEl?.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+            }
+          } catch {}
+        }, 120);
+      }
+      if (opts.noPopover) return true;
       setTimeout(() => {
         try {
           const r = entry.range.getBoundingClientRect();
@@ -4757,7 +5124,200 @@
             convEl: entry.convEl,
           });
         } catch {}
-      }, 240);
+      }, recenterAfterLoad ? 280 : 240);
+      return true;
+    }
+
+    async function jumpToAnnotation(ann, opts = {}) {
+      if (!ann) return false;
+      const targetCid = opts.conversationId || ann.conversationId || '';
+      const findEntry = () =>
+        allResolvedEntries.find((x) => x.annotation.id === ann.id && (!targetCid || x.conversationId === targetCid)) ||
+        allResolvedEntries.find((x) => x.annotation.id === ann.id);
+
+      const token = ++activeJumpToken;
+
+      // Stage 0: Fast path — already mounted in DOM
+      let entry = findEntry();
+      if (!entry) {
+        reanchorAll(true);
+        entry = findEntry();
+      }
+      if (entry?.range) {
+        jumpInFlight = false;
+        return finishJumpToEntry(entry, opts, false);
+      }
+
+      const targetPane =
+        (targetCid ? findPaneForConvId(targetCid) : null) ||
+        getActivePane() ||
+        visiblePanes[0] ||
+        null;
+      const convEl = targetPane?.convEl || null;
+      const exact = ann.anchor?.exact || '';
+      if (!convEl || !exact) {
+        showToast(tr().toastNotVisible);
+        return false;
+      }
+
+      // Stage 1: Check closed <details> already in current DOM
+      if (openMatchingClosedDetails(convEl, exact)) {
+        reanchorAll(true);
+        entry = findEntry();
+        if (entry?.range) {
+          jumpInFlight = false;
+          return finishJumpToEntry(entry, opts, false);
+        }
+      }
+
+      const convView = convEl.closest?.('[data-testid="conversation-view"]') || convEl;
+      const getRawLoadOlderBtn = () => convView.querySelector?.('[data-testid="load-older-messages-button"]') || null;
+      const waitLoadOlderReady = async (maxWaitMs = 1600) => {
+        const until = Date.now() + maxWaitMs;
+        while (Date.now() < until) {
+          if (destroyed || token !== activeJumpToken) return null;
+          const b = getRawLoadOlderBtn();
+          if (!b) return null;
+          if (!b.disabled && b.getAttribute?.('aria-busy') !== 'true' && b.getAttribute?.('aria-disabled') !== 'true') {
+            return b;
+          }
+          await sleepMs(60);
+        }
+        return null;
+      };
+
+      const hasTurnIdx = Number.isInteger(ann.anchor?.turnIndex) && ann.anchor.turnIndex >= 0;
+      const guessedTurnIdx = hasTurnIdx ? -1 : guessTurnIndexFromCreatedAt(convView, ann.createdAt);
+      const hasLoadOlder = Boolean(getRawLoadOlderBtn());
+      const hasCollapsibles = Boolean(
+        ann.anchor?.insideCollapsible &&
+          convEl.querySelector?.('[data-testid="worked-for-collapsible"][aria-expanded="false"], [data-testid="step-plan-chip"][aria-expanded="false"]')
+      );
+
+      if (!hasTurnIdx && guessedTurnIdx < 0 && !hasLoadOlder && !hasCollapsibles) {
+        showToast(tr().toastNotVisible);
+        return false;
+      }
+
+      jumpInFlight = true;
+      const showProgressToast = (shown = 0, total = 0) => {
+        if (destroyed || token !== activeJumpToken) return;
+        showToast(tr().toastLoadingHistory(shown, total), {
+          durationMs: 14_000,
+          undoLabel: tr().cancelBtn,
+          onUndo: () => cancelActiveJump(true),
+        });
+      };
+
+      try {
+        // Stage 2: Exact navigator turn jump when turnIndex is stored (or timestamp-guided fast-seek for legacy highlights!)
+        const navTargetTurn = hasTurnIdx ? ann.anchor.turnIndex : guessedTurnIdx;
+        if (navTargetTurn >= 0) {
+          showProgressToast(0, 0);
+          const jumped = await tryNavigatorTurnJump(
+            convView,
+            convEl,
+            navTargetTurn,
+            token,
+            Number.isInteger(ann.anchor?.stepIndex) ? ann.anchor.stepIndex : -1
+          );
+          if (destroyed || token !== activeJumpToken) return false;
+          if (jumped) {
+            openMatchingClosedDetails(convEl, exact);
+            if (textContainsProbe(convEl.textContent || '', exact)) {
+              reanchorAll(true);
+              entry = findEntry();
+              if (entry?.range) {
+                if (toastEl) {
+                  toastEl.remove();
+                  toastEl = null;
+                }
+                return finishJumpToEntry(entry, opts, true);
+              }
+            }
+          }
+        }
+
+        // Stage 3: Progressive "Load older messages" auto-loader (works for ALL highlights, including older ones without turnIndex!)
+        if (getRawLoadOlderBtn()) {
+          const MAX_CLICKS = 80;
+          const DEADLINE_MS = 18_000;
+          const startedAt = Date.now();
+          let lastToastAt = 0;
+
+          for (let step = 0; step < MAX_CLICKS; step++) {
+            if (destroyed || token !== activeJumpToken) return false;
+            if (Date.now() - startedAt > DEADLINE_MS) break;
+            const loadBtn = await waitLoadOlderReady(1600);
+            if (!loadBtn) break;
+
+            const beforeAria = loadBtn.getAttribute?.('aria-label') || '';
+            const beforeLen = (convEl.textContent || '').length;
+            const prog = parseShowingProgress(beforeAria);
+            if (step === 0 || Date.now() - lastToastAt >= 320) {
+              showProgressToast(prog.shown, prog.total);
+              lastToastAt = Date.now();
+            }
+
+            loadBtn.click();
+            const changed = await waitForDomDelta(convEl, getRawLoadOlderBtn, beforeLen, beforeAria, token, 1100);
+            if (destroyed || token !== activeJumpToken) return false;
+
+            openMatchingClosedDetails(convEl, exact);
+            if (textContainsProbe(convEl.textContent || '', exact)) {
+              reanchorAll(true);
+              entry = findEntry();
+              if (entry?.range) {
+                if (toastEl) {
+                  toastEl.remove();
+                  toastEl = null;
+                }
+                return finishJumpToEntry(entry, opts, true);
+              }
+            }
+            if (!changed && !getRawLoadOlderBtn()) break;
+          }
+        }
+
+        // Stage 3b: Targeted collapsed thinking/tool block probe when captured inside collapsible
+        if (ann.anchor?.insideCollapsible && !destroyed && token === activeJumpToken) {
+          const collapsedBtns = Array.from(
+            convEl.querySelectorAll?.(
+              '[data-testid="worked-for-collapsible"][aria-expanded="false"], [data-testid="step-plan-chip"][aria-expanded="false"]'
+            ) || []
+          ).slice(0, 8);
+          for (const btn of collapsedBtns) {
+            if (destroyed || token !== activeJumpToken) return false;
+            const prevLen = (convEl.textContent || '').length;
+            btn.click();
+            await waitForDomDelta(convEl, () => null, prevLen, '', token, 350);
+            if (textContainsProbe(convEl.textContent || '', exact)) {
+              reanchorAll(true);
+              entry = findEntry();
+              if (entry?.range) {
+                if (toastEl) {
+                  toastEl.remove();
+                  toastEl = null;
+                }
+                return finishJumpToEntry(entry, opts, true);
+              }
+            } else {
+              // Restore non-matching collapsible to keep chat tidy
+              try {
+                if (btn.getAttribute?.('aria-expanded') === 'true') btn.click();
+              } catch {}
+            }
+          }
+        }
+
+        if (destroyed || token !== activeJumpToken) return false;
+        showToast(tr().toastNotFoundHistory, { durationMs: 3600 });
+        return false;
+      } finally {
+        if (token === activeJumpToken) {
+          jumpInFlight = false;
+        }
+      }
     }
 
     function navigateToConversation(targetConvId, ann) {
@@ -4991,6 +5551,23 @@
       const isLocal = targetCid === currentConvId;
 
       const isDeletedHost = ann.hostStatus === 'deleted';
+      const sessionTitle = getSessionNameForAnnotation(ann, targetCid);
+      const cardTurnIdx = ann.anchor?.turnIndex;
+      const hasCardTurn = Number.isInteger(cardTurnIdx) && cardTurnIdx >= 0;
+      if (sessionTitle || hasCardTurn) {
+        const cleanProj = ann.projectName && !isUuidLike(ann.projectName) ? ann.projectName : '';
+        const turnHint = hasCardTurn ? ` · ${L.turnTip(cardTurnIdx + 1)}` : '';
+        const secHint = ann.anchor?.sectionTitle ? ` · ${ann.anchor.sectionTitle}` : '';
+        const tipText = `${cleanProj ? `${cleanProj} / ` : ''}${sessionTitle}${turnHint}${secHint}`;
+        const sessRow = el('div', { class: 'ag-ann-card-session', title: tipText });
+        sessRow.appendChild(svgIcon('session', 11));
+        sessRow.appendChild(el('span', { class: 'ag-ann-card-session-name' }, sessionTitle));
+        if (hasCardTurn) {
+          sessRow.appendChild(el('span', { class: 'ag-ann-turn-pill', title: L.turnTip(cardTurnIdx + 1) }, L.turnTag(cardTurnIdx + 1)));
+        }
+        card.appendChild(sessRow);
+      }
+
       const quote = el(
         'div',
         {
@@ -5026,7 +5603,7 @@
       if (styleTag) metaParts.push(styleTag);
       if (codeTag) metaParts[0] += codeTag;
       if (ann.resolved) metaParts.push(L.doneTag);
-      if (isCrossConv && ann.projectName) metaParts.push(ann.projectName);
+      if (isCrossConv && ann.projectName && !isUuidLike(ann.projectName)) metaParts.push(ann.projectName);
       metaParts.push(fmtTime(ann.createdAt));
       foot.appendChild(el('span', null, metaParts.join(' · ')));
 
@@ -5766,7 +6343,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.5.4'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -5806,7 +6383,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.5.4';
+              const ver = res.currentVersion || BOOT.version || '2.6.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -5944,7 +6521,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.5.4';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -6722,13 +7299,26 @@
               const list = Array.isArray(res?.annotations) ? res.annotations : [];
               setAnnotationsForConv(cid, list, res);
               const pInfo = visiblePanes.find((p) => p.conversationId === cid);
-              if (list.length > 0 && pInfo?.projectId && !res?.projectId) {
+              const freshTitle = pInfo ? pInfo.title || getConversationTitleForRoot(pInfo.convEl, cid) : '';
+              const needsProjHeal = Boolean(
+                pInfo?.projectId &&
+                  (!res?.projectId ||
+                    (pInfo.projectName &&
+                      !isUuidLike(pInfo.projectName) &&
+                      (!res?.projectName || isUuidLike(res.projectName))))
+              );
+              const needsTitleHeal = Boolean(
+                freshTitle &&
+                  (!res?.conversationTitle ||
+                    (res.conversationTitle !== freshTitle && /\n|\s[⌘⌃]\d+$/.test(res.conversationTitle)))
+              );
+              if (list.length > 0 && (needsProjHeal || needsTitleHeal)) {
                 rpc
                   .call('syncMeta', {
                     conversationId: cid,
-                    conversationTitle: pInfo.title || getConversationTitleForRoot(pInfo.convEl, cid),
-                    projectId: pInfo.projectId,
-                    projectName: pInfo.projectName,
+                    conversationTitle: freshTitle,
+                    projectId: pInfo?.projectId || '',
+                    projectName: pInfo?.projectName || '',
                   })
                   .catch(() => {});
               }
@@ -7079,6 +7669,7 @@
 
       listen(doc, 'keydown', (ev) => {
         if (ev.key === 'Escape') {
+          if (cancelActiveJump(true)) return;
           if (clearMenuOpen) {
             clearMenuOpen = false;
             updateClearMenuDom();
@@ -7294,7 +7885,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.5.4',
+      version: BOOT.version || '2.6.0',
       destroy,
       syncConversation,
       reanchorAll,
