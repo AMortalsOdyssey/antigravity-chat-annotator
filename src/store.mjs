@@ -12,12 +12,26 @@ export const VALID_STYLES = Object.freeze(['watercolor', 'marker', 'underline', 
 export const VALID_UPDATE_MODES = Object.freeze(['off', 'notify', 'auto']);
 export const VALID_LANGUAGES = Object.freeze(['auto', 'zh', 'en']);
 export const VALID_HOST_STATUSES = Object.freeze(['active', 'archived', 'deleted']);
+export const VALID_FAB_EDGES = Object.freeze(['right', 'left', 'top']);
+export const DEFAULT_FAB_DOCK = Object.freeze({ edge: 'right', ratio: 0 });
 export const COLOR_META = Object.freeze({
   amber: { id: 'amber', label: '重点', enLabel: 'Key' },
   sage: { id: 'sage', label: '确认', enLabel: 'Confirmed' },
   cobalt: { id: 'cobalt', label: '待查', enLabel: 'Follow-up' },
   coral: { id: 'coral', label: '问题', enLabel: 'Issue' },
 });
+
+export function normalizeFabDock(raw, fallback = DEFAULT_FAB_DOCK) {
+  const fb = fallback && typeof fallback === 'object' && VALID_FAB_EDGES.includes(fallback.edge)
+    ? { edge: fallback.edge, ratio: Number.isFinite(Number(fallback.ratio)) ? Math.max(0, Math.min(1, Number(fallback.ratio))) : 0 }
+    : { edge: 'right', ratio: 0 };
+  if (!raw || typeof raw !== 'object') return fb;
+  const edge = String(raw.edge || '').trim().toLowerCase();
+  if (!VALID_FAB_EDGES.includes(edge)) return fb;
+  const n = Number(raw.ratio);
+  const ratio = Number.isFinite(n) ? Math.round(Math.max(0, Math.min(1, n)) * 10000) / 10000 : fb.ratio;
+  return { edge, ratio };
+}
 
 export const DEFAULT_SETTINGS = Object.freeze({
   schemaVersion: SCHEMA_VERSION,
@@ -31,6 +45,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   quoteSyncUserPicked: false,
   updateMode: 'auto',
   updateModeUserPicked: false,
+  fabDock: DEFAULT_FAB_DOCK,
 });
 
 const MAX_EXACT_LEN = 4000;
@@ -616,6 +631,7 @@ export function createAnnotationStore({
 
   function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     const out = { ...DEFAULT_SETTINGS, ...(base && typeof base === 'object' ? base : {}) };
+    out.fabDock = normalizeFabDock(out.fabDock, DEFAULT_FAB_DOCK);
     if (!raw || typeof raw !== 'object') return out;
     if (raw.language !== undefined) {
       const lang = String(raw.language || '').trim().toLowerCase();
@@ -651,6 +667,9 @@ export function createAnnotationStore({
       } else {
         out.updateMode = 'auto';
       }
+    }
+    if (raw.fabDock !== undefined) {
+      out.fabDock = normalizeFabDock(raw.fabDock, out.fabDock);
     }
     out.schemaVersion = SCHEMA_VERSION;
     return out;

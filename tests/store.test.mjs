@@ -243,3 +243,27 @@ test('store persists brush style per annotation and supports applyStyleToAll bat
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('store persists fabDock edge/ratio safely and rejects invalid edges (e.g. bottom)', () => {
+  const dir = mkTempDir();
+  try {
+    const store = createAnnotationStore({ dataDir: dir });
+    assert.deepEqual(store.getSettings().fabDock, { edge: 'right', ratio: 0 });
+
+    const s1 = store.saveSettings({ fabDock: { edge: 'left', ratio: 0.42 } });
+    assert.deepEqual(s1.fabDock, { edge: 'left', ratio: 0.42 });
+
+    const s2 = store.saveSettings({ fabDock: { edge: 'top', ratio: 1.8 } });
+    assert.deepEqual(s2.fabDock, { edge: 'top', ratio: 1 });
+
+    // Invalid edge 'bottom' must NOT overwrite valid persisted dock
+    const s3 = store.saveSettings({ fabDock: { edge: 'bottom', ratio: 0.5 } });
+    assert.deepEqual(s3.fabDock, { edge: 'top', ratio: 1 });
+
+    // Reopen fresh store to confirm disk persistence
+    const store2 = createAnnotationStore({ dataDir: dir });
+    assert.deepEqual(store2.getSettings().fabDock, { edge: 'top', ratio: 1 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

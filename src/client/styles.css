@@ -299,7 +299,7 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 .ag-ann-margin-dot[data-color="cobalt"] { background: var(--ann-cobalt); }
 .ag-ann-margin-dot[data-color="coral"] { background: var(--ann-coral); }
 
-/* 5. Floating Drawer Trigger Pill — hover-to-expand with silky GPU handoff (zero permanent backdrop-filter blur) */
+/* 5. Floating Drawer Trigger Pill — hover-to-expand + Plan B in-place drag bridge + 3-edge magnetic docking */
 .ag-ann-fab {
   position: fixed;
   pointer-events: auto;
@@ -316,10 +316,10 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
+  cursor: grab;
   z-index: 9982;
   transform: translate3d(0, 0, 0) scale(1);
-  transform-origin: right center;
+  transform-origin: center center;
   transition:
     transform 240ms cubic-bezier(0.22, 1, 0.36, 1) 45ms,
     opacity 180ms cubic-bezier(0.16, 1, 0.3, 1) 45ms,
@@ -327,7 +327,17 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
     border-color 180ms ease,
     background 140ms ease;
   user-select: none;
+  touch-action: none;
   contain: layout style;
+}
+.ag-ann-fab[data-gliding="1"] {
+  transition:
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
 }
 .ag-ann-fab[data-empty="1"] { opacity: 0.76; }
 .ag-ann-fab:hover {
@@ -342,8 +352,8 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.32);
 }
 .ag-ann-fab:active {
-  opacity: 0.92;
-  transform: translate3d(0, 0, 0) scale(0.97);
+  opacity: 0.94;
+  transform: translate3d(0, 0, 0) scale(0.98);
   transition-delay: 0ms;
 }
 .ag-ann-fab[data-drawer-open="1"],
@@ -355,6 +365,73 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   transition:
     transform 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms,
     opacity 140ms ease 0ms;
+}
+.ag-ann-fab[data-drawer-open="1"][data-dock-edge="left"] {
+  transform: translate3d(-10px, 0, 0) scale(0.92);
+}
+.ag-ann-fab[data-drawer-open="1"][data-dock-edge="top"] {
+  transform: translate3d(0, -8px, 0) scale(0.92);
+}
+/* Plan B in-place drag bridge: stays grab-ready right under cursor until pointer moves >16px into the Drawer */
+.ag-ann-fab[data-drawer-open="1"][data-drag-bridge="1"],
+.ag-ann-fab[data-drawer-open="1"][data-drag-bridge="1"]:hover,
+.ag-ann-fab[data-drawer-open="1"][data-drag-bridge="1"]:active {
+  opacity: 0.94;
+  pointer-events: auto;
+  cursor: grab;
+  z-index: 9986;
+  border-color: var(--ann-cobalt);
+  transform: translate3d(0, 0, 0) scale(1);
+  box-shadow: 0 6px 20px rgba(43, 110, 224, 0.18), 0 1px 3px rgba(15, 23, 42, 0.10);
+  transition:
+    opacity 130ms ease 0ms,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+    box-shadow 140ms ease 0ms;
+}
+.ag-ann-fab[data-dragging="1"],
+.ag-ann-fab[data-dragging="1"]:hover,
+.ag-ann-fab[data-dragging="1"]:active {
+  opacity: 0.98 !important;
+  pointer-events: auto !important;
+  cursor: grabbing !important;
+  z-index: 9992 !important;
+  border-color: var(--ann-cobalt) !important;
+  transform: translate3d(0, 0, 0) scale(1.045) !important;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22), 0 2px 8px rgba(43, 110, 224, 0.22) !important;
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease !important;
+}
+.ag-ann-fab-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ann-text-faint);
+  opacity: 0;
+  width: 0;
+  margin-left: -4px;
+  overflow: hidden;
+  transition: opacity 140ms ease, width 140ms ease, margin-left 140ms ease;
+}
+.ag-ann-fab:hover .ag-ann-fab-grip,
+.ag-ann-fab[data-drag-bridge="1"] .ag-ann-fab-grip,
+.ag-ann-fab[data-dragging="1"] .ag-ann-fab-grip {
+  opacity: 0.85;
+  width: 8px;
+  margin-left: -2px;
+}
+.ag-ann-dock-preview {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9981;
+  border-radius: 999px;
+  border: 1.5px dashed var(--ann-cobalt);
+  background: var(--ann-cobalt-soft);
+  box-shadow: 0 0 0 3px rgba(56, 130, 246, 0.08);
+  transition:
+    left 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 140ms ease,
+    height 140ms ease,
+    opacity 120ms ease;
+  opacity: 0.95;
 }
 .ag-ann-fab-count {
   display: inline-flex;
@@ -676,6 +753,12 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
     opacity 170ms cubic-bezier(0.4, 0, 1, 1),
     visibility 0ms linear 230ms;
 }
+.ag-ann-drawer[data-open="0"][data-dock-edge="left"] {
+  transform: translate3d(-10px, 0, 0) scale(0.965);
+}
+.ag-ann-drawer[data-open="0"][data-dock-edge="top"] {
+  transform: translate3d(0, -8px, 0) scale(0.965);
+}
 .ag-ann-drawer[data-open="1"] {
   opacity: 1;
   visibility: visible;
@@ -691,6 +774,7 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   will-change: auto;
+  transition: none;
 }
 /* Compact adaptive layout when Drawer unfolds inside narrow split panes (<=332px) */
 .ag-ann-drawer[data-compact="1"] .ag-ann-drawer-head { padding: 8px 8px 8px 11px; gap: 6px; }

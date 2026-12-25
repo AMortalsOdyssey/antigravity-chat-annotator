@@ -430,3 +430,222 @@ test('Chromium E2E + visual QA: split-pane Drawer anchors strictly inside active
     assert.ok(fs.existsSync(shot) && fs.statSync(shot).size > 12000, `${theme} split-pane visual QA screenshot must be generated`);
   }
 });
+
+test('Chromium E2E: Plan B hover-open drag bridge, 16px unlock for close button, 3-edge magnetic snap (right/left/top), and dynamic unknown Find-bar height auto-dodge', async () => {
+  if (!CHROME) return;
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  const bundle = buildClientBundle();
+
+  const html = `<!doctype html>
+<html class="light">
+<head><meta charset="utf-8" />
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: #fff; color: #18181b; }
+  .shell { display: flex; height: 100vh; }
+  aside.sb { width: 220px; border-right: 1px solid #e5e7eb; padding: 14px; font-size: 13px; }
+  [data-testid="conversation-view"] { flex: 1; padding: 56px 56px; overflow-y: auto; position: relative; }
+  .mock-find {
+    position: fixed;
+    top: 48px;
+    right: 14px;
+    width: 340px;
+    height: 44px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid rgba(15,23,42,0.14);
+    box-shadow: 0 6px 18px rgba(15,23,42,0.12);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    z-index: 9000;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sb">
+    <div data-testid="conversation-row-sidebar" data-cascade-id="conv-dock-1" data-active="true">磁吸与动态避让验收</div>
+  </aside>
+  <main data-testid="conversation-view" data-cascade-id="conv-dock-1">
+    <h2>方案 B 拖拽桥 + 三边磁吸 + 动态避让搜索栏</h2>
+    <p>测试悬停原位拖动、位移超过 16px 解锁关闭按钮、三边磁吸和任意高度搜索栏动态避让。</p>
+  </main>
+</div>
+<pre id="result"></pre>
+<script>
+  localStorage.clear();
+  ${bundle}
+  (async function run() {
+    const errors = [];
+    window.addEventListener('error', (e) => errors.push(String(e.message)));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await wait(140);
+
+    const fab = document.querySelector('.ag-ann-fab');
+    const conv = document.querySelector('[data-testid="conversation-view"]');
+    const cr = conv.getBoundingClientRect();
+
+    // 1. Hover FAB -> Drawer opens AND Plan B drag bridge is armed right at hover origin!
+    const f0 = fab.getBoundingClientRect();
+    const ox = f0.left + 14;
+    const oy = f0.top + 14;
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: ox, clientY: oy }));
+    await wait(130);
+    const bridgeArmedOnHover =
+      window.__agChatAnnotator.getState().drawerOpen === true &&
+      window.__agChatAnnotator.getState().fabDragBridgeActive === true &&
+      fab.getAttribute('data-drag-bridge') === '1';
+
+    // 2. Small jitter (<= 16px) keeps bridge armed; moving > 16px disarms bridge so Drawer × is unlocked!
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: ox - 8, clientY: oy + 4, bubbles: true }));
+    const stayedArmedUnder16 = window.__agChatAnnotator.getState().fabDragBridgeActive === true;
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: ox - 28, clientY: oy + 6, bubbles: true }));
+    const disarmedOver16 =
+      window.__agChatAnnotator.getState().fabDragBridgeActive === false &&
+      fab.getAttribute('data-drag-bridge') === '0';
+    // Close drawer cleanly
+    document.querySelector('.ag-ann-drawer-head-acts button[title*="Esc"]').click();
+    await wait(600);
+
+    // 3. Re-hover to open drawer with drag bridge armed, then press & drag > 4px toward LEFT edge -> closes drawer, shows preview, snaps to LEFT!
+    const f1 = fab.getBoundingClientRect();
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: f1.left + 12, clientY: f1.top + 12 }));
+    await wait(130);
+    const armedBeforeDrag = window.__agChatAnnotator.getState().fabDragBridgeActive === true;
+    fab.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: f1.left + 12, clientY: f1.top + 12, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: cr.left + 40, clientY: cr.top + 260, bubbles: true }));
+    await wait(30);
+    const drawerClosedOnDragStart = window.__agChatAnnotator.getState().drawerOpen === false;
+    const previewShownDuringDrag = Boolean(document.querySelector('.ag-ann-dock-preview'));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientX: cr.left + 40, clientY: cr.top + 260, bubbles: true }));
+    await wait(300);
+    const dockAfterLeft = window.__agChatAnnotator.getState().fabDock;
+    const fabRectLeft = fab.getBoundingClientRect();
+    const previewGoneAfterDrop = !document.querySelector('.ag-ann-dock-preview');
+    // Open drawer while docked LEFT -> drawer must anchor to LEFT edge and spring from left (never right +10px)!
+    window.__agChatAnnotator.toggleDrawer(true);
+    await wait(380);
+    const drawerElLeft = document.querySelector('.ag-ann-drawer');
+    const drawerRectLeft = drawerElLeft.getBoundingClientRect();
+    const drawerAnchoredLeft =
+      drawerElLeft.getAttribute('data-dock-edge') === 'left' &&
+      drawerElLeft.getAttribute('data-open') === '1' &&
+      Math.abs(parseFloat(drawerElLeft.style.left) - (cr.left + 12)) <= 2 &&
+      drawerElLeft.style.transformOrigin.startsWith('20px') &&
+      drawerRectLeft.left >= cr.left &&
+      drawerRectLeft.left <= cr.left + 15;
+    window.__agChatAnnotator.toggleDrawer(false);
+    await wait(300);
+
+    // 4. Drag to TOP center -> snaps to TOP edge!
+    const f2 = fab.getBoundingClientRect();
+    fab.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: f2.left + 12, clientY: f2.top + 12, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: cr.left + cr.width * 0.5, clientY: cr.top + 22, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientX: cr.left + cr.width * 0.5, clientY: cr.top + 22, bubbles: true }));
+    await wait(90);
+    const dockAfterTop = window.__agChatAnnotator.getState().fabDock;
+
+    // 5. Drag to bottom-center (forbidden bottom!) -> MUST magnetically snap to left/right/top (never bottom!)
+    const f3 = fab.getBoundingClientRect();
+    fab.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: f3.left + 12, clientY: f3.top + 12, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: cr.right - 60, clientY: cr.bottom - 30, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientX: cr.right - 60, clientY: cr.bottom - 30, bubbles: true }));
+    await wait(90);
+    const dockAfterBottomRight = window.__agChatAnnotator.getState().fabDock;
+
+    // Reset to default top-right for Find-bar auto-dodge tests
+    window.__agChatAnnotator.updateSettings({ fabDock: { edge: 'right', ratio: 0 } });
+    await wait(320);
+    const baseFabTop = Math.round(fab.getBoundingClientRect().top);
+
+    // 6. Future-proof dynamic Find-bar auto-dodge: mount UNKNOWN floating search bar (NO data-testid!) with custom 76px height
+    const findBar = document.createElement('div');
+    findBar.className = 'mock-find';
+    findBar.style.height = '76px';
+    const findInput = document.createElement('input');
+    findInput.type = 'text';
+    findInput.placeholder = 'Search anything';
+    findBar.appendChild(findInput);
+    document.body.appendChild(findBar);
+    findInput.focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true }));
+    await wait(360);
+    const findRect76 = findBar.getBoundingClientRect();
+    const fabTopDodge76 = Math.round(fab.getBoundingClientRect().top);
+    const dodged76Cleanly =
+      window.__agChatAnnotator.getState().fabDodging === true &&
+      fabTopDodge76 >= Math.ceil(findRect76.bottom) + 8;
+    const savedDockUnchanged =
+      window.__agChatAnnotator.getState().fabDock.edge === 'right' &&
+      window.__agChatAnnotator.getState().fabDock.ratio === 0;
+
+    // Dynamically grow Find bar height from 76px -> 118px (e.g. expanded Replace row or future platform redesign) -> ResizeObserver must re-dodge!
+    findBar.style.height = '118px';
+    await wait(320);
+    const findRect118 = findBar.getBoundingClientRect();
+    const fabTopDodge118 = Math.round(fab.getBoundingClientRect().top);
+    const dodged118Dynamically = fabTopDodge118 >= Math.ceil(findRect118.bottom) + 8;
+
+    // Close Find bar -> FAB glides right back to exact original top-right position!
+    findBar.remove();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(360);
+    const fabTopRestored = Math.round(fab.getBoundingClientRect().top);
+    const restoredAfterClose =
+      window.__agChatAnnotator.getState().fabDodging === false &&
+      Math.abs(fabTopRestored - baseFabTop) <= 1;
+
+    document.getElementById('result').textContent = JSON.stringify({
+      errors,
+      bridgeArmedOnHover,
+      stayedArmedUnder16,
+      disarmedOver16,
+      armedBeforeDrag,
+      drawerClosedOnDragStart,
+      previewShownDuringDrag,
+      previewGoneAfterDrop,
+      dockAfterLeft,
+      fabLeftSnappedNearPaneLeft: Math.abs(fabRectLeft.left - (cr.left + 24)) <= 4,
+      drawerAnchoredLeft,
+      dockAfterTop,
+      dockAfterBottomRight,
+      baseFabTop,
+      fabTopDodge76,
+      dodged76Cleanly,
+      savedDockUnchanged,
+      fabTopDodge118,
+      dodged118Dynamically,
+      fabTopRestored,
+      restoredAfterClose,
+    });
+  })();
+</script>
+</body>
+</html>`;
+
+  const p = path.join(SCRATCH, 'v265-drag-dodge-e2e.html');
+  fs.writeFileSync(p, html);
+  const dom = runHeadless(p);
+  const m = dom.match(/<pre id="result">([\s\S]*?)<\/pre>/);
+  assert.ok(m, 'v2.6.5 drag/dodge E2E result missing');
+  const r = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.bridgeArmedOnHover, true, 'hovering FAB must open drawer and arm Plan B in-place drag bridge');
+  assert.equal(r.stayedArmedUnder16, true, 'cursor movement <= 16px must keep drag bridge armed');
+  assert.equal(r.disarmedOver16, true, 'cursor movement > 16px must disarm drag bridge and unlock Drawer controls');
+  assert.equal(r.armedBeforeDrag, true, 're-hovering FAB must re-arm drag bridge');
+  assert.equal(r.drawerClosedOnDragStart, true, 'dragging > 4px from armed bridge must collapse drawer immediately');
+  assert.equal(r.previewShownDuringDrag, true, 'magnetic dock preview must render while dragging');
+  assert.equal(r.previewGoneAfterDrop, true, 'dock preview must vanish on release');
+  assert.equal(r.dockAfterLeft.edge, 'left', 'releasing near left edge must snap to left');
+  assert.equal(r.fabLeftSnappedNearPaneLeft, true, 'left-snapped FAB must sit cleanly beside left rail');
+  assert.equal(r.drawerAnchoredLeft, true, 'Drawer must anchor to left edge when FAB is docked left');
+  assert.equal(r.dockAfterTop.edge, 'top', 'releasing near top edge must snap to top');
+  assert.equal(r.dockAfterBottomRight.edge, 'right', 'forbidden bottom drag must magnetically snap to nearest allowed edge (right)');
+  assert.equal(r.dodged76Cleanly, true, `FAB must dodge unknown 76px Find bar dynamically (base=${r.baseFabTop}, dodge=${r.fabTopDodge76})`);
+  assert.equal(r.savedDockUnchanged, true, 'Find-bar auto-dodge must never mutate saved fabDock preference');
+  assert.equal(r.dodged118Dynamically, true, `ResizeObserver must re-dodge when Find bar grows to 118px (got ${r.fabTopDodge118})`);
+  assert.equal(r.restoredAfterClose, true, `FAB must return to saved position after Find bar closes (base=${r.baseFabTop}, restored=${r.fabTopRestored})`);
+});

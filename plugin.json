@@ -2,7 +2,7 @@
   "name": "chat-annotator",
   "displayName": "Chat Annotator",
   "description": "Zero-DOM-mutation highlighter, inline comment workbench, desktop spotlight pin & overview hub for Antigravity chat (English & 中文).",
-  "version": "2.6.4",
+  "version": "2.6.5",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "List all highlights and open comments in this conversation",

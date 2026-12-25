@@ -40,7 +40,7 @@
       brushes: { marker: '背景色', watercolor: '水彩笔', underline: '下划线', wavy: '波浪线' },
       sampleText: '示例文字',
       fabLabel: '标记',
-      fabTitle: `悬停展开标记抽屉，点击固定 (${K_ALTS}M)`,
+      fabTitle: `悬停展开抽屉 · 按住拖动吸靠左/右/顶边 · 点击固定 (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
       quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~4 选色 · C 评论`,
       quickPinAria: '钉在桌面',
@@ -255,7 +255,7 @@
       brushes: { marker: 'Marker', watercolor: 'Watercolor', underline: 'Underline', wavy: 'Wavy' },
       sampleText: 'Sample',
       fabLabel: 'Notes',
-      fabTitle: `Hover to expand notes, click to pin (${K_ALTS}M)`,
+      fabTitle: `Hover to expand · Drag to dock left/right/top · Click to pin (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
       quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-4 color · C comment`,
       quickPinAria: 'Pin to desktop',
@@ -588,6 +588,7 @@
     unarchive: 'M21 8v13H3V8M1 3h22v5H1zM12 17v-6m-3 3l3-3 3 3',
     session: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
     pin: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5V3h-9v2H8a1 1 0 0 1 1 1z',
+    grip: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',
   };
 
   function el(tag, attrs, text) {
@@ -636,6 +637,18 @@
     return h >>> 0;
   }
 
+  function normalizeFabDock(raw, fallback = { edge: 'right', ratio: 0 }) {
+    const valid = fallback && (fallback.edge === 'right' || fallback.edge === 'left' || fallback.edge === 'top')
+      ? { edge: fallback.edge, ratio: Number.isFinite(Number(fallback.ratio)) ? Math.max(0, Math.min(1, Number(fallback.ratio))) : 0 }
+      : { edge: 'right', ratio: 0 };
+    if (!raw || typeof raw !== 'object') return valid;
+    const edge = String(raw.edge || '').trim().toLowerCase();
+    if (edge !== 'right' && edge !== 'left' && edge !== 'top') return valid;
+    const n = Number(raw.ratio);
+    const ratio = Number.isFinite(n) ? Math.round(Math.max(0, Math.min(1, n)) * 10000) / 10000 : valid.ratio;
+    return { edge, ratio };
+  }
+
   function loadSettings() {
     const defaults = {
       language: 'auto',
@@ -648,6 +661,7 @@
       quoteSyncUserPicked: false,
       updateMode: 'auto',
       updateModeUserPicked: false,
+      fabDock: { edge: 'right', ratio: 0 },
     };
     try {
       const raw = win.localStorage?.getItem(SETTINGS_STORAGE_KEY);
@@ -685,6 +699,9 @@
             defaults.updateModeUserPicked = true;
           } else if (parsed.updateMode === 'off' || parsed.updateMode === 'auto') {
             defaults.updateMode = parsed.updateMode;
+          }
+          if (parsed.fabDock && typeof parsed.fabDock === 'object') {
+            defaults.fabDock = normalizeFabDock(parsed.fabDock, defaults.fabDock);
           }
         }
       }
@@ -1464,10 +1481,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.4', latestVersion: BOOT.version || '2.6.4', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.5', latestVersion: BOOT.version || '2.6.5', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.4' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.5' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1938,6 +1955,20 @@
     let drawerHoverOpenTimer = null;
     let drawerHoverCloseTimer = null;
     let drawerSettleTimer = null;
+    let fabDragBridgeActive = false;
+    let fabHoverOriginX = 0;
+    let fabHoverOriginY = 0;
+    let fabDragState = null;
+    let fabGlideTimer = null;
+    let fabDodgeTimers = [];
+    let suppressFabClickUntil = 0;
+    let fabDodging = false;
+    let activeObstructionEl = null;
+    let obstructionResizeObserver = null;
+    let dockPreviewEl = null;
+    let lastFabBox = null;
+    const FAB_BRIDGE_UNLOCK_PX = 16;
+    const FAB_DRAG_START_PX = 4;
     let hubOpen = false;
     let pendingSelection = null;
     let pendingJump = null;
@@ -2006,8 +2037,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.6.4',
-      latestVersion: BOOT.version || '2.6.4',
+      currentVersion: BOOT.version || '2.6.5',
+      latestVersion: BOOT.version || '2.6.5',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2200,6 +2231,9 @@
       if (patch && (patch.updateMode === 'off' || patch.updateMode === 'notify' || patch.updateMode === 'auto')) {
         patch = { ...patch, updateModeUserPicked: true };
       }
+      if (patch && patch.fabDock !== undefined) {
+        patch = { ...patch, fabDock: normalizeFabDock(patch.fabDock, settings.fabDock) };
+      }
       Object.assign(settings, patch);
       saveSettings(settings);
       // Persist to disk (~/.gemini/config/chat-annotator-data/settings.json) so settings survive host upgrades & port changes!
@@ -2220,6 +2254,13 @@
           for (const key of ['language', 'autoHighlight', 'autoModeUserPicked', 'defaultColor', 'defaultStyle', 'styleUserPicked', 'syncNativeQuote', 'quoteSyncUserPicked', 'updateMode', 'updateModeUserPicked']) {
             if (remote[key] !== undefined && remote[key] !== settings[key]) {
               settings[key] = remote[key];
+              changed = true;
+            }
+          }
+          if (remote.fabDock !== undefined) {
+            const nextDock = normalizeFabDock(remote.fabDock, settings.fabDock);
+            if (!settings.fabDock || nextDock.edge !== settings.fabDock.edge || nextDock.ratio !== settings.fabDock.ratio) {
+              settings.fabDock = nextDock;
               changed = true;
             }
           }
@@ -3155,35 +3196,401 @@
       marginLayerHasBadges = renderedCount > 0;
     }
 
-    function positionFab() {
-      if (!fabEl) return;
-      const conv = getActivePane()?.convEl || getConversationRoot(activePaneEl);
-      if (!conv) {
-        if (lastFabPosKey !== 'hidden') {
-          fabEl.style.display = 'none';
-          lastFabPosKey = 'hidden';
-        }
-        return;
-      }
-      const rect = conv.getBoundingClientRect();
-      if (rect.width < 160) {
-        if (lastFabPosKey !== 'hidden') {
-          fabEl.style.display = 'none';
-          lastFabPosKey = 'hidden';
-        }
-        return;
-      }
+    function getActivePaneBounds() {
       const vw = Math.max(320, Math.round(win.innerWidth || doc.documentElement?.clientWidth || 1280));
       const vh = Math.max(320, Math.round(win.innerHeight || doc.documentElement?.clientHeight || 800));
-      const top = Math.max(54, Math.min(vh - 44, Math.round(rect.top + 14)));
-      const clampedRight = Math.min(vw, Math.max(120, Math.round(rect.right)));
-      const right = Math.max(16, Math.min(vw - 96, Math.round(vw - clampedRight + 16)));
-      const posKey = `${top}:${right}`;
+      let minTop = 48;
+      try {
+        const tb = doc.querySelector('[data-testid="title-menu-bar"], header.agy-titlebar, [data-testid*="titlebar"], [data-testid*="header-bar"]');
+        if (tb) {
+          const r = tb.getBoundingClientRect();
+          if (r.top <= 4 && r.height > 10 && r.bottom > 10 && r.bottom < 100) {
+            minTop = Math.max(48, Math.ceil(r.bottom) + 6);
+          }
+        }
+      } catch {}
+      const conv = getActivePane()?.convEl || getConversationRoot(activePaneEl);
+      const cr = conv?.getBoundingClientRect?.();
+      const hasPaneRect = Boolean(cr && cr.width >= 160 && cr.height >= 120);
+      const paneLeft = hasPaneRect ? Math.max(0, Math.round(cr.left)) : 0;
+      const paneRight = hasPaneRect ? Math.min(vw, Math.round(cr.right)) : vw;
+      const paneTop = hasPaneRect ? Math.round(cr.top) : 0;
+      const paneBottom = hasPaneRect ? Math.min(vh, Math.round(cr.bottom)) : vh;
+      const fabMinY = Math.max(minTop + 6, Math.min(vh - 44, paneTop + 14));
+      return {
+        vw,
+        vh,
+        minTop,
+        conv,
+        cr,
+        hasPaneRect,
+        paneLeft,
+        paneRight,
+        paneTop,
+        paneBottom,
+        paneW: Math.max(240, paneRight - paneLeft),
+        fabMinY,
+      };
+    }
+
+    function rectsOverlap(a, b, pad = 0) {
+      return (
+        a.left < b.right + pad &&
+        a.right > b.left - pad &&
+        a.top < b.bottom + pad &&
+        a.bottom > b.top - pad
+      );
+    }
+
+    function setActiveObstruction(elNode) {
+      if (elNode === activeObstructionEl) return;
+      if (obstructionResizeObserver) {
+        try { obstructionResizeObserver.disconnect(); } catch {}
+        obstructionResizeObserver = null;
+      }
+      activeObstructionEl = elNode || null;
+      if (activeObstructionEl && typeof ResizeObserver === 'function') {
+        try {
+          obstructionResizeObserver = new ResizeObserver(() => {
+            if (!destroyed && !fabDragState) positionFab({ animateDodge: true });
+          });
+          obstructionResizeObserver.observe(activeObstructionEl);
+        } catch {}
+      }
+    }
+
+    function resolveFloatingBarContainer(seed, bounds) {
+      let cur = seed?.nodeType === 1 ? seed : seed?.parentElement;
+      let best = null;
+      for (let depth = 0; cur && depth < 9 && cur !== doc.body && cur !== doc.documentElement; depth += 1, cur = cur.parentElement) {
+        if (cur.id === PORTAL_ID || cur.id === PAINT_LAYER_ID || cur.closest?.(`#${PORTAL_ID}`)) return null;
+        if (cur.matches?.('[data-testid="agent-input-box"], [data-testid="composer-editor"], [data-testid="conversation-view"], [data-tiling-pane], [data-split-root], aside')) break;
+        const r = cur.getBoundingClientRect?.();
+        if (!r || r.width < 110 || r.height < 24) continue;
+        // Stop before hitting full-pane or full-viewport wrappers
+        if (r.height > Math.min(260, (bounds.paneBottom - bounds.paneTop) * 0.45)) break;
+        if (r.width > bounds.paneW * 0.94 && r.top <= bounds.paneTop + 8) break;
+        if (r.top < Math.max(-8, bounds.paneTop - 24) || r.top > bounds.paneTop + 220) continue;
+        if (r.right <= bounds.paneLeft + 36 || r.left >= bounds.paneRight - 16) continue;
+        let cs = null;
+        try { cs = win.getComputedStyle?.(cur); } catch {}
+        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) return null;
+        const pos = cs.position;
+        const isFloating = pos === 'fixed' || pos === 'absolute' || pos === 'sticky';
+        const hasSurface =
+          (cs.boxShadow && cs.boxShadow !== 'none') ||
+          (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent' && parseFloat(cs.borderTopLeftRadius || '0') > 0);
+        const isSemanticFind =
+          cur.getAttribute?.('role') === 'search' ||
+          /find|search/i.test(String(cur.getAttribute?.('data-testid') || cur.getAttribute?.('aria-label') || cur.className || ''));
+        if (isFloating || hasSurface || isSemanticFind) {
+          best = { el: cur, rect: r };
+          // If this is already a fixed/absolute overlay container, don't climb past it into a page wrapper
+          if (isFloating && hasSurface) break;
+        }
+      }
+      return best;
+    }
+
+    function detectPaneTopObstruction(bounds, candidateBox) {
+      if (!bounds.hasPaneRect) return null;
+      const seen = new Set();
+      const seeds = [];
+      try {
+        const known = doc.querySelectorAll(
+          '[data-testid*="find" i], [role="search"], [aria-label*="find" i], [aria-label*="查找"], [class*="find-bar" i], [class*="findbar" i], [class*="findWidget" i]'
+        );
+        for (const n of known) seeds.push(n);
+      } catch {}
+      try {
+        const inputs = doc.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"])');
+        for (const inp of inputs) {
+          if (inp.closest?.(`#${PORTAL_ID}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) continue;
+          const r = inp.getBoundingClientRect?.();
+          if (!r || r.width < 30 || r.height < 14) continue;
+          if (r.top >= bounds.paneTop - 16 && r.top <= bounds.paneTop + 200 && r.right > bounds.paneLeft + 40 && r.left < bounds.paneRight - 16) {
+            seeds.push(inp);
+          }
+        }
+      } catch {}
+
+      let hit = null;
+      for (const seed of seeds) {
+        if (!seed || seed.closest?.(`#${PORTAL_ID}`)) continue;
+        const resolved = resolveFloatingBarContainer(seed, bounds);
+        if (!resolved || seen.has(resolved.el)) continue;
+        seen.add(resolved.el);
+        if (rectsOverlap(candidateBox, resolved.rect, 8)) {
+          if (!hit || resolved.rect.bottom > hit.rect.bottom) {
+            hit = resolved;
+          }
+        }
+      }
+      return hit;
+    }
+
+    function triggerFabGlide(durationMs = 260) {
+      if (!fabEl) return;
+      if (fabGlideTimer) clearTimeout(fabGlideTimer);
+      fabEl.setAttribute('data-gliding', '1');
+      fabGlideTimer = setTimeout(() => {
+        fabGlideTimer = null;
+        if (fabEl) fabEl.setAttribute('data-gliding', '0');
+      }, durationMs);
+    }
+
+    function scheduleFabDodgeCheck() {
+      if (destroyed) return;
+      while (fabDodgeTimers.length) clearTimeout(fabDodgeTimers.pop());
+      for (const ms of [40, 180, 420]) {
+        const tid = setTimeout(() => {
+          if (!destroyed && !fabDragState) positionFab({ animateDodge: true });
+        }, ms);
+        fabDodgeTimers.push(tid);
+      }
+    }
+
+    function computeMagneticSnap(centerX, centerY, bounds, fabW, fabH) {
+      const minX = Math.max(16, bounds.paneLeft + 24);
+      const maxX = Math.max(minX, Math.min(bounds.vw - fabW - 16, bounds.paneRight - fabW - 16));
+      const minY = bounds.fabMinY;
+      const maxY = Math.max(minY, Math.min(bounds.vh - fabH - 18, bounds.paneBottom - fabH - 18));
+
+      const cx = Math.max(bounds.paneLeft, Math.min(bounds.paneRight, centerX));
+      const cy = Math.max(minY, Math.min(maxY + fabH, centerY));
+
+      const dRight = Math.abs(bounds.paneRight - cx);
+      const dLeft = Math.abs(cx - bounds.paneLeft);
+      const dTop = Math.abs(cy - minY);
+
+      let edge = 'right';
+      if (cy <= minY + 56 && cx >= bounds.paneLeft + 92 && cx <= bounds.paneRight - 92) {
+        edge = 'top';
+      } else {
+        const topScore = dTop * 1.15;
+        if (topScore <= dRight && topScore <= dLeft) edge = 'top';
+        else if (dLeft < dRight) edge = 'left';
+        else edge = 'right';
+      }
+
+      let left = maxX;
+      let top = minY;
+      let ratio = 0;
+      if (edge === 'right') {
+        left = maxX;
+        top = Math.round(Math.max(minY, Math.min(maxY, cy - fabH / 2)));
+        ratio = maxY > minY ? Math.round(((top - minY) / (maxY - minY)) * 10000) / 10000 : 0;
+      } else if (edge === 'left') {
+        left = minX;
+        top = Math.round(Math.max(minY, Math.min(maxY, cy - fabH / 2)));
+        ratio = maxY > minY ? Math.round(((top - minY) / (maxY - minY)) * 10000) / 10000 : 0;
+      } else {
+        top = minY;
+        left = Math.round(Math.max(minX, Math.min(maxX, cx - fabW / 2)));
+        ratio = maxX > minX ? Math.round(((left - minX) / (maxX - minX)) * 10000) / 10000 : 0.5;
+      }
+      return { edge, ratio, left, top };
+    }
+
+    function updateDockPreview(snap, width, height) {
+      if (!portalEl || !snap) return;
+      if (!dockPreviewEl) {
+        dockPreviewEl = el('div', { class: 'ag-ann-dock-preview', 'aria-hidden': 'true' });
+        portalEl.appendChild(dockPreviewEl);
+      }
+      dockPreviewEl.style.left = `${snap.left}px`;
+      dockPreviewEl.style.top = `${snap.top}px`;
+      dockPreviewEl.style.width = `${Math.max(60, Math.round(width))}px`;
+      dockPreviewEl.style.height = `${Math.max(28, Math.round(height))}px`;
+    }
+
+    function clearDockPreview() {
+      if (dockPreviewEl) {
+        dockPreviewEl.remove();
+        dockPreviewEl = null;
+      }
+    }
+
+    function armFabDragBridge() {
+      if (!fabEl || !drawerOpen || !drawerHoverMode) return;
+      fabDragBridgeActive = true;
+      fabEl.setAttribute('data-drag-bridge', '1');
+    }
+
+    function disarmFabDragBridge() {
+      if (!fabDragBridgeActive && fabEl?.getAttribute('data-drag-bridge') !== '1') return;
+      fabDragBridgeActive = false;
+      if (fabEl) fabEl.setAttribute('data-drag-bridge', '0');
+    }
+
+    function positionFab(opts = {}) {
+      if (!fabEl || fabDragState?.moved) return;
+      const bounds = getActivePaneBounds();
+      if (!bounds.conv || !bounds.hasPaneRect) {
+        if (lastFabPosKey !== 'hidden') {
+          fabEl.style.display = 'none';
+          lastFabPosKey = 'hidden';
+        }
+        setActiveObstruction(null);
+        return;
+      }
+
+      if (fabEl.style.display === 'none') {
+        fabEl.style.display = 'inline-flex';
+      }
+      const fabW = Math.round(fabEl.offsetWidth || fabEl.getBoundingClientRect?.().width || 78);
+      const fabH = Math.round(fabEl.offsetHeight || fabEl.getBoundingClientRect?.().height || 30);
+
+      const minX = Math.max(16, bounds.paneLeft + 24);
+      const maxX = Math.max(minX, Math.min(bounds.vw - fabW - 16, bounds.paneRight - fabW - 16));
+      const minY = bounds.fabMinY;
+      const maxY = Math.max(minY, Math.min(bounds.vh - fabH - 18, bounds.paneBottom - fabH - 18));
+
+      const dock = normalizeFabDock(settings.fabDock);
+      let left = maxX;
+      let top = minY;
+      if (dock.edge === 'right') {
+        left = maxX;
+        top = Math.round(minY + dock.ratio * (maxY - minY));
+      } else if (dock.edge === 'left') {
+        left = minX;
+        top = Math.round(minY + dock.ratio * (maxY - minY));
+      } else {
+        top = minY;
+        left = Math.round(minX + dock.ratio * (maxX - minX));
+      }
+
+      // Future-proof dynamic auto-dodge for Cmd/Ctrl+F Find bar or any overlapping top floating overlay
+      const candidateBox = { left, top, right: left + fabW, bottom: top + fabH };
+      const obstruction = detectPaneTopObstruction(bounds, candidateBox);
+      const prevDodging = fabDodging;
+      if (obstruction) {
+        fabDodging = true;
+        setActiveObstruction(obstruction.el);
+        const o = obstruction.rect;
+        if (dock.edge === 'top') {
+          const leftRoom = Math.floor(o.left) - fabW - 10;
+          const rightRoom = Math.ceil(o.right) + 10;
+          if (leftRoom >= minX) {
+            left = leftRoom;
+          } else if (rightRoom <= maxX) {
+            left = rightRoom;
+          } else {
+            top = Math.min(maxY, Math.ceil(o.bottom) + 10);
+          }
+        } else {
+          const belowTop = Math.ceil(o.bottom) + 10;
+          if (belowTop <= maxY) {
+            top = belowTop;
+          } else {
+            const aboveTop = Math.floor(o.top) - fabH - 10;
+            if (aboveTop >= minY) top = aboveTop;
+          }
+        }
+      } else {
+        fabDodging = false;
+        setActiveObstruction(null);
+      }
+
+      const posKey = `${dock.edge}:${left}:${top}:${fabDodging ? 1 : 0}`;
+      lastFabBox = { left, top, width: fabW, height: fabH, edge: dock.edge };
       if (posKey === lastFabPosKey) return;
+      if (opts.animateDodge || prevDodging !== fabDodging) {
+        triggerFabGlide(240);
+      }
       lastFabPosKey = posKey;
       fabEl.style.display = 'inline-flex';
+      fabEl.style.left = `${left}px`;
       fabEl.style.top = `${top}px`;
-      fabEl.style.right = `${right}px`;
+      fabEl.style.right = 'auto';
+      fabEl.setAttribute('data-dock-edge', dock.edge);
+      fabEl.setAttribute('data-dodging', fabDodging ? '1' : '0');
+    }
+
+    function beginFabDrag(ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      clearDrawerHoverOpenTimer();
+      const rect = fabEl.getBoundingClientRect();
+      const bounds = getActivePaneBounds();
+      const drag = {
+        startX: ev.clientX,
+        startY: ev.clientY,
+        origLeft: Math.round(rect.left),
+        origTop: Math.round(rect.top),
+        width: Math.round(rect.width || 78),
+        height: Math.round(rect.height || 30),
+        curLeft: Math.round(rect.left),
+        curTop: Math.round(rect.top),
+        moved: false,
+        snap: null,
+        bounds,
+      };
+      fabDragState = drag;
+
+      const onMove = (mv) => {
+        if (!fabDragState || fabDragState !== drag) return;
+        const dx = mv.clientX - drag.startX;
+        const dy = mv.clientY - drag.startY;
+        if (!drag.moved && Math.hypot(dx, dy) <= FAB_DRAG_START_PX) return;
+        if (!drag.moved) {
+          drag.moved = true;
+          clearDrawerHoverTimers();
+          disarmFabDragBridge();
+          if (drawerOpen) toggleDrawer(false, { suppressHoverMs: 450 });
+          fabEl.setAttribute('data-gliding', '0');
+          fabEl.setAttribute('data-dragging', '1');
+        }
+        mv.preventDefault?.();
+        const b = drag.bounds;
+        const clampMinX = Math.max(8, b.paneLeft + 8);
+        const clampMaxX = Math.max(clampMinX, Math.min(b.vw - drag.width - 8, b.paneRight - drag.width - 8));
+        const clampMinY = Math.max(b.minTop, b.paneTop + 8);
+        const clampMaxY = Math.max(clampMinY, Math.min(b.vh - drag.height - 8, b.paneBottom - drag.height - 8));
+        drag.curLeft = Math.round(Math.max(clampMinX, Math.min(clampMaxX, drag.origLeft + dx)));
+        drag.curTop = Math.round(Math.max(clampMinY, Math.min(clampMaxY, drag.origTop + dy)));
+        fabEl.style.left = `${drag.curLeft}px`;
+        fabEl.style.top = `${drag.curTop}px`;
+        fabEl.style.right = 'auto';
+        drag.snap = computeMagneticSnap(
+          drag.curLeft + drag.width / 2,
+          drag.curTop + drag.height / 2,
+          b,
+          drag.width,
+          drag.height
+        );
+        updateDockPreview(drag.snap, drag.width, drag.height);
+      };
+
+      const finishDrag = (cancelled = false) => {
+        win.removeEventListener('pointermove', onMove, true);
+        win.removeEventListener('pointerup', onUp, true);
+        win.removeEventListener('pointercancel', onCancel, true);
+        clearDockPreview();
+        const wasMoved = drag.moved;
+        const finalSnap = drag.snap;
+        fabDragState = null;
+        if (fabEl) fabEl.setAttribute('data-dragging', '0');
+        if (wasMoved) {
+          suppressFabClickUntil = Date.now() + 260;
+          suppressHoverOpenUntil = Date.now() + 450;
+          triggerFabGlide(260);
+          if (!cancelled && finalSnap) {
+            lastFabPosKey = '';
+            updateSettings({ fabDock: { edge: finalSnap.edge, ratio: finalSnap.ratio } });
+          } else {
+            lastFabPosKey = '';
+            positionFab();
+          }
+          if (drawerEl) positionDrawer();
+        }
+      };
+
+      const onUp = () => finishDrag(false);
+      const onCancel = () => finishDrag(true);
+
+      win.addEventListener('pointermove', onMove, true);
+      win.addEventListener('pointerup', onUp, true);
+      win.addEventListener('pointercancel', onCancel, true);
     }
 
     function renderFab() {
@@ -3195,13 +3602,20 @@
           class: 'ag-ann-fab',
           title: L.fabTitle,
           'data-drawer-open': drawerOpen ? '1' : '0',
+          'data-drag-bridge': '0',
+          'data-dragging': '0',
         });
         fabEl.addEventListener('mousedown', (ev) => ev.stopPropagation());
-        fabEl.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-        fabEl.addEventListener('mouseenter', () => {
+        fabEl.addEventListener('pointerdown', (ev) => {
+          ev.stopPropagation();
+          beginFabDrag(ev);
+        });
+        fabEl.addEventListener('mouseenter', (ev) => {
           pointerInFab = true;
+          fabHoverOriginX = ev.clientX;
+          fabHoverOriginY = ev.clientY;
           clearDrawerHoverCloseTimer();
-          if (destroyed || hubOpen) return;
+          if (destroyed || hubOpen || fabDragState?.moved) return;
           if (Date.now() < suppressHoverOpenUntil) return;
           if (drawerOpen) return;
           // If drawer is mid-close animation, re-open immediately without waiting for intent delay!
@@ -3209,35 +3623,54 @@
           clearDrawerHoverOpenTimer();
           drawerHoverOpenTimer = setTimeout(() => {
             drawerHoverOpenTimer = null;
-            if (destroyed || hubOpen || !pointerInFab || drawerOpen) return;
+            if (destroyed || hubOpen || !pointerInFab || drawerOpen || fabDragState?.moved) return;
             if (Date.now() < suppressHoverOpenUntil) return;
-            toggleDrawer(true, { hover: true });
+            toggleDrawer(true, { hover: true, fromFabHover: true });
           }, delayMs);
+        });
+        fabEl.addEventListener('mousemove', (ev) => {
+          if (!drawerOpen && !fabDragState) {
+            fabHoverOriginX = ev.clientX;
+            fabHoverOriginY = ev.clientY;
+          } else if (fabDragBridgeActive && !fabDragState) {
+            if (Math.hypot(ev.clientX - fabHoverOriginX, ev.clientY - fabHoverOriginY) > FAB_BRIDGE_UNLOCK_PX) {
+              disarmFabDragBridge();
+            }
+          }
         });
         fabEl.addEventListener('mouseleave', (ev) => {
           pointerInFab = false;
           clearDrawerHoverOpenTimer();
+          if (fabDragBridgeActive && !fabDragState) {
+            if (Math.hypot(ev.clientX - fabHoverOriginX, ev.clientY - fabHoverOriginY) > FAB_BRIDGE_UNLOCK_PX) {
+              disarmFabDragBridge();
+            }
+          }
           if (drawerOpen && drawerHoverMode && !pointerInDrawer && !isPointInsideDrawer(ev.clientX, ev.clientY)) {
             scheduleDrawerHoverClose();
           }
         });
         fabEl.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (Date.now() < suppressFabClickUntil) return;
           clearDrawerHoverTimers();
-          if (drawerOpen && drawerHoverMode && Date.now() - drawerHoverOpenedAt < 400) {
-            // Muscle-memory click right after hover-open promotes smoothly to pinned open instead of bouncing closed
+          if (drawerOpen && drawerHoverMode) {
+            // Clicking FAB while hover-opened promotes smoothly to pinned open and unlocks header controls
             drawerHoverMode = false;
+            disarmFabDragBridge();
             return;
           }
           toggleDrawer(!drawerOpen, { hover: false, suppressHoverMs: drawerOpen ? 550 : 0 });
         });
+        const grip = el('span', { class: 'ag-ann-fab-grip', 'aria-hidden': 'true' });
+        grip.appendChild(svgIcon('grip', 11));
         const dot = el('span', { class: 'ag-ann-margin-dot', 'data-color': settings.defaultColor });
         const icon = svgIcon('bookmark', 13);
         const label = el('span', null, L.fabLabel);
         const count = el('span', { class: 'ag-ann-fab-count' }, '');
-        fabEl.append(dot, icon, label, count);
+        fabEl.append(grip, dot, icon, label, count);
         portalEl.appendChild(fabEl);
-        fabSlots = { dot, icon, label, count };
+        fabSlots = { grip, dot, icon, label, count };
       }
       fabEl.title = L.fabTitle;
       fabEl.setAttribute('data-empty', annotations.length === 0 ? '1' : '0');
@@ -5856,38 +6289,25 @@
     // ==================== PERSISTENT ZERO-JITTER DRAWER ====================
     function positionDrawer() {
       if (!drawerEl) return;
-      const vw = Math.max(320, Math.round(win.innerWidth || doc.documentElement?.clientWidth || 1280));
-      const vh = Math.max(320, Math.round(win.innerHeight || doc.documentElement?.clientHeight || 800));
-
-      let minTop = 48;
-      try {
-        const tb = doc.querySelector('[data-testid="title-menu-bar"], header.agy-titlebar, [data-testid*="titlebar"], [data-testid*="header-bar"]');
-        if (tb) {
-          const r = tb.getBoundingClientRect();
-          if (r.top <= 4 && r.height > 10 && r.bottom > 10 && r.bottom < 100) {
-            minTop = Math.max(48, Math.ceil(r.bottom) + 6);
-          }
-        }
-      } catch {}
-
-      const conv = getActivePane()?.convEl || getConversationRoot(activePaneEl);
-      const cr = conv?.getBoundingClientRect?.();
-      const hasPaneRect = Boolean(cr && cr.width >= 160 && cr.height >= 120);
-
-      // Anchor & adapt strictly inside the active split pane clamped to live viewport
-      const paneLeft = hasPaneRect ? Math.max(0, Math.round(cr.left)) : 0;
-      const paneRight = hasPaneRect ? Math.min(vw, Math.round(cr.right)) : vw;
-      const paneTop = hasPaneRect ? Math.max(minTop, Math.round(cr.top)) : minTop;
-      const paneBottom = hasPaneRect ? Math.min(vh, Math.round(cr.bottom)) : vh;
-      const paneW = Math.max(240, paneRight - paneLeft);
+      const bounds = getActivePaneBounds();
+      const { vw, vh, minTop, cr, hasPaneRect, paneLeft, paneRight, paneBottom, paneW } = bounds;
+      const dock = normalizeFabDock(settings.fabDock);
 
       const availW = Math.max(256, paneW - 20);
       const preferredW = paneW >= 720 ? 364 : Math.round(paneW * 0.60);
       const drawerW = Math.max(248, Math.min(vw - 24, availW, Math.max(288, Math.min(364, preferredW))));
 
-      let rightPx = Math.max(12, Math.round(vw - paneRight + 12));
-      const maxRightPx = Math.max(12, vw - drawerW - 12);
-      if (rightPx > maxRightPx) rightPx = maxRightPx;
+      const minLeft = Math.max(12, paneLeft + 12);
+      const maxLeft = Math.max(minLeft, Math.min(vw - drawerW - 12, paneRight - drawerW - 12));
+      let leftPx = maxLeft;
+      if (dock.edge === 'left') {
+        leftPx = minLeft;
+      } else if (dock.edge === 'top') {
+        const fabCenterX = lastFabBox
+          ? lastFabBox.left + lastFabBox.width / 2
+          : Math.round(paneLeft + paneW * dock.ratio);
+        leftPx = Math.max(minLeft, Math.min(maxLeft, Math.round(fabCenterX - drawerW / 2)));
+      }
 
       let topPx = hasPaneRect ? Math.max(minTop, Math.round(cr.top + 8)) : minTop;
       let bottomPx = hasPaneRect ? Math.max(12, Math.round(vh - paneBottom + 12)) : 12;
@@ -5902,10 +6322,23 @@
         }
       }
 
+      const drawerH = Math.max(200, vh - topPx - bottomPx);
+      const originY = lastFabBox
+        ? Math.max(16, Math.min(drawerH - 20, Math.round(lastFabBox.top + lastFabBox.height / 2 - topPx)))
+        : 16;
+      const originX = dock.edge === 'left'
+        ? '20px'
+        : dock.edge === 'top'
+          ? `${Math.max(20, Math.min(drawerW - 20, Math.round((lastFabBox ? lastFabBox.left + lastFabBox.width / 2 : leftPx + drawerW / 2) - leftPx)))}px`
+          : 'calc(100% - 20px)';
+
       drawerEl.style.top = `${topPx}px`;
-      drawerEl.style.right = `${rightPx}px`;
+      drawerEl.style.left = `${leftPx}px`;
+      drawerEl.style.right = 'auto';
       drawerEl.style.bottom = `${bottomPx}px`;
       drawerEl.style.width = `${drawerW}px`;
+      drawerEl.style.transformOrigin = `${originX} ${dock.edge === 'top' ? '16px' : `${originY}px`}`;
+      drawerEl.setAttribute('data-dock-edge', dock.edge);
       drawerEl.setAttribute('data-compact', drawerW <= 332 ? '1' : '0');
     }
 
@@ -5987,10 +6420,15 @@
       // Isolate pointer/mouse down from host window drag/focus listeners while preserving native input/select behavior
       drawer.addEventListener('mousedown', (ev) => ev.stopPropagation());
       drawer.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-      drawer.addEventListener('mouseenter', () => {
+      drawer.addEventListener('mouseenter', (ev) => {
         pointerInDrawer = true;
         pointerInFab = false;
         clearDrawerHoverCloseTimer();
+        if (fabDragBridgeActive && !fabDragState && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+          if (Math.hypot(ev.clientX - fabHoverOriginX, ev.clientY - fabHoverOriginY) > FAB_BRIDGE_UNLOCK_PX) {
+            disarmFabDragBridge();
+          }
+        }
       });
       drawer.addEventListener('mouseleave', (ev) => {
         pointerInDrawer = false;
@@ -6375,7 +6813,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.4'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.5'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -6415,7 +6853,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.6.4';
+              const ver = res.currentVersion || BOOT.version || '2.6.5';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -6553,7 +6991,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.4';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.5';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -6775,20 +7213,28 @@
         positionDrawer();
         updateDrawer();
         if (!wasOpen && drawerEl) {
-          drawerEl.setAttribute('data-settled', '0');
-          // Commit closed transform frame synchronously so CSS spring transition plays smoothly on open
+          // Commit closed resting position & edge transform with transition: none before animating open,
+          // so switching dock edges (e.g. right -> left) always springs cleanly from the new edge.
           if (drawerEl.getAttribute('data-open') !== '1') {
+            drawerEl.setAttribute('data-settled', '1');
             void drawerEl.offsetWidth;
           }
+          drawerEl.setAttribute('data-settled', '0');
           drawerEl.setAttribute('data-open', '1');
         }
         if (fabEl) fabEl.setAttribute('data-drawer-open', '1');
+        if (opts.fromFabHover && drawerHoverMode) {
+          armFabDragBridge();
+        } else {
+          disarmFabDragBridge();
+        }
         if (activeScope !== 'conv') refreshDrawerScopedAsync();
       } else {
         drawerOpen = false;
         drawerHoverMode = false;
         pointerInDrawer = false;
         clearMenuOpen = false;
+        disarmFabDragBridge();
         if (opts.suppressHoverMs > 0) {
           suppressHoverOpenUntil = Date.now() + Number(opts.suppressHoverMs);
         }
@@ -7625,6 +8071,9 @@
 
         if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey) {
           const lk = ev.key.toLowerCase();
+          if (lk === 'f') {
+            scheduleFabDodgeCheck();
+          }
           if (lk === 'l' || lk === 'e') {
             const cap = captureCurrentSelection() || pendingSelection;
             const snap = cap?.anchor ? { ...cap.anchor } : null;
@@ -7635,10 +8084,27 @@
               cap?.convEl || null
             );
           }
+        } else if (ev.key === 'Escape') {
+          scheduleFabDodgeCheck();
         }
       }, true);
 
+      // Instant zero-polling Find-bar detection when host focuses/unfocuses any floating search input
+      listen(doc, 'focusin', (ev) => {
+        const tgt = ev.target;
+        if (!tgt || tgt.tagName !== 'INPUT') return;
+        if (tgt.closest?.(`#${PORTAL_ID}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) return;
+        scheduleFabDodgeCheck();
+      }, true);
+      listen(doc, 'focusout', (ev) => {
+        const tgt = ev.target;
+        if (!tgt || tgt.tagName !== 'INPUT') return;
+        if (tgt.closest?.(`#${PORTAL_ID}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) return;
+        scheduleFabDodgeCheck();
+      }, true);
+
       listen(doc, 'click', (ev) => {
+        if (activeObstructionEl) scheduleFabDodgeCheck();
         if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
         if (detectNativeSelectionAction(ev)) return;
         if (findClickedQuotePill(ev.target)) return;
@@ -7666,6 +8132,12 @@
       });
 
       listen(doc, 'mousemove', (ev) => {
+        // Plan B drag bridge unlock: once cursor moves >16px from hover-open anchor, immediately unlock Drawer controls
+        if (fabDragBridgeActive && !fabDragState) {
+          if (Math.hypot(ev.clientX - fabHoverOriginX, ev.clientY - fabHoverOriginY) > FAB_BRIDGE_UNLOCK_PX) {
+            disarmFabDragBridge();
+          }
+        }
         // Safety net for hover-opened Drawer: collapse smoothly if fast mouse flick moved cursor outside drawer/FAB without firing mouseleave
         if (drawerOpen && drawerHoverMode && !isDrawerFormControlFocused()) {
           const inD = isPointInsideDrawer(ev.clientX, ev.clientY, 6);
@@ -7926,6 +8398,10 @@
       if (splitRootObserver) splitRootObserver.disconnect();
       if (splitSyncTimer) clearTimeout(splitSyncTimer);
       if (themeObserver) themeObserver.disconnect();
+      setActiveObstruction(null);
+      clearDockPreview();
+      if (fabGlideTimer) clearTimeout(fabGlideTimer);
+      while (fabDodgeTimers.length) clearTimeout(fabDodgeTimers.pop());
       stopAutoCancelDomWatch();
       if (convPollTimer) clearInterval(convPollTimer);
       if (reanchorTimer) clearTimeout(reanchorTimer);
@@ -7959,7 +8435,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.6.4',
+      version: BOOT.version || '2.6.5',
       destroy,
       syncConversation,
       reanchorAll,
@@ -7982,6 +8458,9 @@
         drawerOpen,
         drawerHoverMode,
         drawerSettingsOpen,
+        fabDock: normalizeFabDock(settings.fabDock),
+        fabDragBridgeActive,
+        fabDodging,
         archiveFoldOpen,
         hubOpen,
         activeScope,

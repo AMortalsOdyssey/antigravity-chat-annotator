@@ -2,6 +2,13 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## v2.6.5 — Draggable 3-Edge Magnetic Notes Pill, Hover-Open Drag Bridge & Dynamic Find-Bar Auto-Dodge
+
+### Interaction & Adaptive Layout
+- **Hover-Open In-Place Drag Bridge (Plan B)**: When hovering the **Notes** pill expands the drawer in place, the pill stays visibly grab-ready (`cursor: grab`, subtle grip dots) while the cursor remains within `16px` of the hover origin — press & slide (`>4px`) to immediately tuck the drawer away and drag the pill, click (`≤4px`) to pin the drawer open, or move `>16px` into the drawer to instantly unlock `×` and all drawer controls with zero misclicks.
+- **3-Edge Magnetic Docking (`right` / `left` / `top`)**: Drag the pill anywhere inside the active split pane with live frosted snap preview; releasing snaps smoothly onto the nearest of the **Right**, **Left**, or **Top** edges (never floating over center chat content), persists `fabDock: { edge, ratio }` to `settings.json`, and anchors the drawer automatically to the docked edge.
+- **Future-Proof Dynamic `⌘F / Ctrl+F` Auto-Dodge**: Uses selector-agnostic live geometry detection + `ResizeObserver` (zero hardcoded heights) to detect overlapping Find bars or top floating overlays of any height (including Find+Replace growth or future Antigravity UI changes), gliding smoothly out of the way and returning automatically once dismissed without altering your saved dock position.
+
 ## v2.6.4 — Full English & Chinese Bilingual Repository, npm Package, CLI & MCP Messages
 
 ### Internationalization & Documentation
