@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const SERVER_INFO = {
   name: 'chat-annotator',
-  version: '2.6.3',
+  version: '2.6.4',
 };
 const MAX_MCP_LINE_BYTES = 512 * 1024;
 
@@ -243,7 +243,7 @@ export function createMcpHandler({ dataDir = null, hubHtmlPath = HUB_HTML_PATH }
       case 'annotator_open_hub': {
         const snapshot = buildHubSnapshot(a);
         const t = snapshot.totals;
-        const summary = `Chat Annotator 总览已就绪：共 ${t.annotationCount} 条标记（${t.commentCount} 条评论，${t.unresolvedCount} 条待处理），覆盖 ${snapshot.projects.length} 个项目、${t.conversationCount} 个会话。`;
+        const summary = `Chat Annotator Hub ready: ${t.annotationCount} highlights (${t.commentCount} comments, ${t.unresolvedCount} open) across ${snapshot.projects.length} projects & ${t.conversationCount} chats. / 总览已就绪：共 ${t.annotationCount} 条标记（${t.commentCount} 条评论，${t.unresolvedCount} 条未完成），覆盖 ${snapshot.projects.length} 个项目、${t.conversationCount} 个会话。`;
         return {
           content: [{ type: 'text', text: summary }],
           structuredContent: snapshot,
@@ -407,7 +407,7 @@ export function createMcpHandler({ dataDir = null, hubHtmlPath = HUB_HTML_PATH }
           });
         }
         return {
-          content: [{ type: 'text', text: md || '（当前筛选下没有符合条件的标注）' }],
+          content: [{ type: 'text', text: md || '(No matching annotations for the current filter / 当前筛选下没有符合条件的标注)' }],
         };
       }
       default:

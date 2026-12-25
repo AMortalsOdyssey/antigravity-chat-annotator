@@ -19,13 +19,33 @@ const RUNTIME_ENTRIES = [
   'package.json',
   'mcp_config.json',
   'README.md',
+  'README.zh-CN.md',
   'CHANGELOG.md',
+  'CHANGELOG.zh-CN.md',
+  'CONTRIBUTING.md',
+  'SECURITY.md',
   'LICENSE',
   'assets',
   'bin',
   'sidecars',
   'src',
 ];
+
+function detectCliZh(args = []) {
+  const idx = args.indexOf('--lang');
+  if (idx >= 0 && args[idx + 1]) {
+    return /^zh/i.test(String(args[idx + 1]));
+  }
+  const eq = args.find((a) => /^--lang=/i.test(String(a)));
+  if (eq) return /^zh/i.test(eq.split('=')[1] || '');
+  const envLocale = String(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '');
+  if (envLocale) return /^zh/i.test(envLocale);
+  try {
+    return /^zh/i.test(Intl.DateTimeFormat().resolvedOptions().locale || '');
+  } catch {
+    return false;
+  }
+}
 
 export function resolvePluginInstallDir(overrideDir = null) {
   if (overrideDir) return path.resolve(overrideDir);
@@ -159,25 +179,52 @@ export function runDoctor({ pluginDir = resolvePluginInstallDir(), dataDir = nul
 }
 
 async function main() {
-  const [cmd = 'help', ...rest] = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const zh = detectCliZh(rawArgs);
+  const cleaned = [];
+  for (let i = 0; i < rawArgs.length; i++) {
+    if (rawArgs[i] === '--lang') {
+      i += 1;
+      continue;
+    }
+    if (/^--lang=/i.test(rawArgs[i])) continue;
+    cleaned.push(rawArgs[i]);
+  }
+  const [cmd = 'help', ...rest] = cleaned;
   if (cmd === 'install') {
     const noLauncher = rest.includes('--no-launcher');
     const res = installPlugin({ setupLauncher: !noLauncher });
-    console.log(`✅ Chat Annotator v${res.version} installed at: ${res.pluginDir}`);
-    console.log(`   User data directory (preserved across upgrades/reinstalls): ${res.dataDir}`);
-    if (res.launcher?.ok && res.launcher.launcherPath) {
-      console.log(`   Standalone launcher ready (adds --remote-debugging-port=0): ${res.launcher.launcherPath}`);
-    } else if (res.launcher?.ok && res.launcher.patchedShortcuts?.length) {
-      console.log(`   Updated ${res.launcher.patchedShortcuts.length} Antigravity shortcut(s) with --remote-debugging-port=0.`);
-    }
-    const cdpPort = readCdpPort();
-    if (!cdpPort) {
-      const diag = getCdpDiagnostics({ dataDir: res.dataDir, cdpPort: null });
-      if (diag.cdpSetupHint) {
-        console.log(`   ℹ️ CDP port not active yet — ${diag.cdpSetupHint}`);
+    if (zh) {
+      console.log(`✅ Chat Annotator v${res.version} 已安装到：${res.pluginDir}`);
+      console.log(`   用户数据目录（升级/重装永久保留）：${res.dataDir}`);
+      if (res.launcher?.ok && res.launcher.launcherPath) {
+        console.log(`   独立无损启动器已就绪（自动附带 --remote-debugging-port=0）：${res.launcher.launcherPath}`);
+      } else if (res.launcher?.ok && res.launcher.patchedShortcuts?.length) {
+        console.log(`   已为 ${res.launcher.patchedShortcuts.length} 个 Antigravity 快捷方式补全 --remote-debugging-port=0。`);
       }
+      const cdpPort = readCdpPort();
+      if (!cdpPort) {
+        const diag = getCdpDiagnostics({ dataDir: res.dataDir, cdpPort: null });
+        if (diag.cdpSetupHint) console.log(`   ℹ️ 当前尚未检测到 CDP 端口 — ${diag.cdpSetupHint}`);
+      }
+      console.log('   请在 Antigravity 的 Plugins Manager 中启用或重载 Chat Annotator。');
+    } else {
+      console.log(`✅ Chat Annotator v${res.version} installed at: ${res.pluginDir}`);
+      console.log(`   User data directory (preserved across upgrades/reinstalls): ${res.dataDir}`);
+      if (res.launcher?.ok && res.launcher.launcherPath) {
+        console.log(`   Standalone launcher ready (adds --remote-debugging-port=0): ${res.launcher.launcherPath}`);
+      } else if (res.launcher?.ok && res.launcher.patchedShortcuts?.length) {
+        console.log(`   Updated ${res.launcher.patchedShortcuts.length} Antigravity shortcut(s) with --remote-debugging-port=0.`);
+      }
+      const cdpPort = readCdpPort();
+      if (!cdpPort) {
+        const diag = getCdpDiagnostics({ dataDir: res.dataDir, cdpPort: null });
+        if (diag.cdpSetupHint) {
+          console.log(`   ℹ️ CDP port not active yet — ${diag.cdpSetupHint}`);
+        }
+      }
+      console.log('   Enable or reload Chat Annotator in Antigravity Plugins Manager if not already active.');
     }
-    console.log('   Enable or reload Chat Annotator in Antigravity Plugins Manager if not already active.');
     return;
   }
   if (cmd === 'update') {
@@ -185,25 +232,41 @@ async function main() {
     const updater = createUpdateService({ pluginRoot: pluginDir });
     const res = await updater.applyUpdate();
     if (!res.ok) {
-      console.error(`❌ Update failed: ${res.error || res.message}`);
+      console.error(zh ? `❌ 更新失败：${res.error || res.message}` : `❌ Update failed: ${res.error || res.message}`);
       process.exitCode = 1;
       return;
     }
     if (res.updated) {
-      console.log(`✅ Updated Chat Annotator: v${res.fromVersion} → v${res.toVersion} (verified via ${res.integrityAlgorithm})`);
-      console.log('   Antigravity will automatically reload the sidecar daemon.');
+      if (zh) {
+        console.log(`✅ Chat Annotator 已更新：v${res.fromVersion} → v${res.toVersion}（已通过 ${res.integrityAlgorithm} 校验）`);
+        console.log('   Antigravity 将自动热重载后台守护进程。');
+      } else {
+        console.log(`✅ Updated Chat Annotator: v${res.fromVersion} → v${res.toVersion} (verified via ${res.integrityAlgorithm})`);
+        console.log('   Antigravity will automatically reload the sidecar daemon.');
+      }
     } else {
-      console.log(`ℹ️ ${res.message || `Already up to date (v${res.currentVersion})`}`);
+      console.log(
+        zh
+          ? `ℹ️ ${res.message || `已是最新版本 (v${res.currentVersion})`}`
+          : `ℹ️ ${res.message || `Already up to date (v${res.currentVersion})`}`
+      );
     }
     return;
   }
   if (cmd === 'uninstall') {
     const purgeData = rest.includes('--purge-data');
     const res = uninstallPlugin({ purgeData, cleanupLauncher: true });
-    console.log(`✅ Removed plugin directory: ${res.removedPluginDir}`);
-    if (res.launcherRemoved) console.log('   Cleaned up standalone Chat Annotator launcher / shortcut flag.');
-    if (res.purgedData) console.log('⚠️ User data directory was also removed (--purge-data).');
-    else console.log(`💾 User annotations & settings preserved at: ${res.preservedDataDir}`);
+    if (zh) {
+      console.log(`✅ 已移除插件目录：${res.removedPluginDir}`);
+      if (res.launcherRemoved) console.log('   已清理独立启动器与快捷方式调试参数。');
+      if (res.purgedData) console.log('⚠️ 用户数据目录已一并删除（--purge-data）。');
+      else console.log(`💾 全部用户标注与偏好设置已完整保留在：${res.preservedDataDir}`);
+    } else {
+      console.log(`✅ Removed plugin directory: ${res.removedPluginDir}`);
+      if (res.launcherRemoved) console.log('   Cleaned up standalone Chat Annotator launcher / shortcut flag.');
+      if (res.purgedData) console.log('⚠️ User data directory was also removed (--purge-data).');
+      else console.log(`💾 User annotations & settings preserved at: ${res.preservedDataDir}`);
+    }
     return;
   }
   if (cmd === 'backup') {
@@ -211,7 +274,11 @@ async function main() {
     const snap = store.createBackupSnapshot();
     const outPath = path.resolve(rest[0] || `chat-annotator-backup-${new Date().toISOString().slice(0, 10)}.json`);
     writeJsonAtomicSync(outPath, snap, { keepBackup: false });
-    console.log(`✅ Exported ${snap.conversations.length} conversations + settings to: ${outPath}`);
+    console.log(
+      zh
+        ? `✅ 已导出 ${snap.conversations.length} 个会话与偏好设置至：${outPath}`
+        : `✅ Exported ${snap.conversations.length} conversations + settings to: ${outPath}`
+    );
     return;
   }
   if (cmd === 'doctor') {
@@ -219,14 +286,27 @@ async function main() {
     return;
   }
 
-  console.log(`Antigravity Chat Annotator CLI
+  console.log(
+    zh
+      ? `Antigravity Chat Annotator CLI（中英双语）
+
+用法：
+  npx antigravity-chat-annotator install [--no-launcher] 安装插件与独立 CDP 启动入口（~/.gemini/config/plugins/chat-annotator）
+  npx antigravity-chat-annotator update                  检查 npm 新版、校验 SHA-512 完整性并安全原子升级
+  npx antigravity-chat-annotator uninstall [--purge-data] 卸载插件（默认保留全部用户数据，加 --purge-data 一并删除）
+  npx antigravity-chat-annotator backup [file.json]      导出全量高亮、评论与设置 JSON 备份
+  npx antigravity-chat-annotator doctor                  诊断安装状态、数据完整性、CDP 端口与守护进程
+  可附加 --lang en | --lang zh 手动指定输出语言。`
+      : `Antigravity Chat Annotator CLI (English / 简体中文)
 
 Usage:
   npx antigravity-chat-annotator install [--no-launcher] Install plugin + standalone CDP launcher (~/.gemini/config/plugins/chat-annotator)
   npx antigravity-chat-annotator update                 Check npm registry, verify SHA-512 integrity, and upgrade safely
   npx antigravity-chat-annotator uninstall [--purge-data] Remove plugin (preserves user data unless --purge-data)
   npx antigravity-chat-annotator backup [file.json]     Export full JSON backup of annotations & settings
-  npx antigravity-chat-annotator doctor                 Inspect installation, data integrity, CDP port, and daemon health`);
+  npx antigravity-chat-annotator doctor                 Inspect installation, data integrity, CDP port, and daemon health
+  Pass --lang en | --lang zh to override CLI output language.`
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
