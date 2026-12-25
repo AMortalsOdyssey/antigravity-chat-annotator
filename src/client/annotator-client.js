@@ -22,6 +22,7 @@
   );
   const K_MOD = IS_MAC ? '⌘' : 'Ctrl+';
   const K_SMOD = IS_MAC ? '⇧⌘' : 'Shift+Ctrl+';
+  const K_ALT = IS_MAC ? '⌥' : 'Alt+';
   const K_ALTS = IS_MAC ? '⌥⇧' : 'Alt+Shift+';
   const K_QUOTE = IS_MAC ? '⌘L' : 'Ctrl+L';
 
@@ -53,9 +54,9 @@
       toastPinnedInPage: '已置顶悬浮卡片（可拖拽，悬停可切原图）',
       toastPinFail: (e) => `置顶失败：${e}`,
       quickDelAria: '删除标记',
-      quickDelTitle: '删除标记（D / Backspace）',
+      quickDelTitle: `删除标记（${K_ALT}D / D / Backspace）`,
       hoverHead: (c, n) => `${c} · ${n} 条评论`,
-      hoverHint: '点击编辑 · D 删除',
+      hoverHint: `点击编辑 · ${K_ALT}D / D 速删`,
       badgeTitle: (n) => `${n} 条评论 · 点击查看`,
       undo: '撤销',
       agentPrefix: 'Agent：',
@@ -215,7 +216,7 @@
       hubCurrentConv: '当前会话',
       hubProjectsSec: '项目与会话',
       // Toasts
-      toastMarked: (b, c) => `${b}已标记（${c}）· 点 × 或按 D 速删`,
+      toastMarked: (b, c) => `${b}已标记（${c}）· 点 × 或按 ${K_ALT}D 速删`,
       toastMarkedCmt: (c) => `已添加高亮与评论（${c}）`,
       toastMarkedSimple: (c) => `已高亮（${c}）`,
       toastSaveFail: (e) => `保存失败：${e}`,
@@ -268,9 +269,9 @@
       toastPinnedInPage: 'Pinned floating note (drag to move, hover for controls)',
       toastPinFail: (e) => `Pin failed: ${e}`,
       quickDelAria: 'Delete highlight',
-      quickDelTitle: 'Delete highlight (D / Backspace)',
+      quickDelTitle: `Delete highlight (${K_ALT}D / D / Backspace)`,
       hoverHead: (c, n) => `${c} · ${n} ${n === 1 ? 'note' : 'notes'}`,
-      hoverHint: 'Click edit · D delete',
+      hoverHint: `Click edit · ${K_ALT}D / D delete`,
       badgeTitle: (n) => `${n} ${n === 1 ? 'note' : 'notes'} · Click to view`,
       undo: 'Undo',
       agentPrefix: 'Agent: ',
@@ -429,7 +430,7 @@
       hubNowTag: 'Now',
       hubCurrentConv: 'Current Chat',
       hubProjectsSec: 'Projects & Chats',
-      toastMarked: (b, c) => `Marked (${c} · ${b}) — click × or press D to undo`,
+      toastMarked: (b, c) => `Marked (${c} · ${b}) — click × or press ${K_ALT}D to undo`,
       toastMarkedCmt: (c) => `Added highlight & note (${c})`,
       toastMarkedSimple: (c) => `Highlighted (${c})`,
       toastSaveFail: (e) => `Save failed: ${e}`,
@@ -1463,10 +1464,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.2', latestVersion: BOOT.version || '2.6.2', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.3', latestVersion: BOOT.version || '2.6.3', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.2' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.3' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -2005,8 +2006,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.6.2',
-      latestVersion: BOOT.version || '2.6.2',
+      currentVersion: BOOT.version || '2.6.3',
+      latestVersion: BOOT.version || '2.6.3',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -6374,7 +6375,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.2'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.3'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -6414,7 +6415,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.6.2';
+              const ver = res.currentVersion || BOOT.version || '2.6.3';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -6552,7 +6553,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.2';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.3';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -7586,8 +7587,42 @@
         }
       }, true);
 
-      // Window-capture keydown for native ⌘L / ⌘E so even stopPropagation() inside host React cannot hide it!
+      function deleteActiveHoverHighlight() {
+        if (!activeHoverId) return false;
+        const targetCid = activeHoverEntry?.conversationId || currentConvId;
+        const targetAnn =
+          getAnnotationsForConv(targetCid).find((a) => a.id === activeHoverId) || activeHoverEntry?.annotation;
+        if (!targetAnn) return false;
+        clearHoverFocus();
+        deleteWithUndo(targetAnn, targetCid);
+        return true;
+      }
+
+      // Window-capture keydown for:
+      // 1) Global Option+D (macOS) / Alt+D (Win/Linux) hover delete — works even while cursor is focused inside the composer!
+      // 2) Native ⌘L / ⌘E so even stopPropagation() inside host React cannot hide it!
       listen(win, 'keydown', (ev) => {
+        if (
+          activeHoverId &&
+          !hubOpen &&
+          !popoverEl &&
+          !toolbarEl &&
+          ev.altKey &&
+          !ev.metaKey &&
+          !ev.ctrlKey &&
+          !ev.shiftKey &&
+          !ev.isComposing &&
+          ev.keyCode !== 229 &&
+          (ev.code === 'KeyD' || ev.key === '∂' || ev.key.toLowerCase() === 'd')
+        ) {
+          if (deleteActiveHoverHighlight()) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            return;
+          }
+        }
+
         if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey) {
           const lk = ev.key.toLowerCase();
           if (lk === 'l' || lk === 'e') {
@@ -7619,6 +7654,13 @@
         const hit = Anchor.hitTestPoint(ev.clientX, ev.clientY, pane.resolvedEntries || []);
         if (hit) {
           activatePane(pane);
+          if (ev.altKey && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            clearHoverFocus();
+            deleteWithUndo(hit.annotation, pane.conversationId);
+            return;
+          }
           openExistingPopover(hit.annotation, hit.rect, { conversationId: pane.conversationId, convEl: pane.convEl });
         }
       });
@@ -7769,13 +7811,8 @@
         ) {
           const k = ev.key.toLowerCase();
           if (k === 'd' || ev.key === 'Backspace' || ev.key === 'Delete') {
-            const targetCid = activeHoverEntry?.conversationId || currentConvId;
-            const targetAnn =
-              getAnnotationsForConv(targetCid).find((a) => a.id === activeHoverId) || activeHoverEntry?.annotation;
-            if (targetAnn) {
+            if (deleteActiveHoverHighlight()) {
               ev.preventDefault();
-              clearHoverFocus();
-              deleteWithUndo(targetAnn, targetCid);
               return;
             }
           }
@@ -7922,7 +7959,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.6.2',
+      version: BOOT.version || '2.6.3',
       destroy,
       syncConversation,
       reanchorAll,

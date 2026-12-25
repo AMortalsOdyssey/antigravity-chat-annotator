@@ -257,13 +257,51 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
       await new Promise(r => setTimeout(r, 90));
       const hoverOnThirdActive = CSS.highlights.has('ag-ann-hl-hover') && Boolean(document.querySelector('.ag-ann-quick-del'));
 
-      // Typing 'd' inside composer editor must NEVER delete the hovered highlight!
+      // Typing bare 'd' inside composer editor must NEVER delete the hovered highlight!
       const lexEd = document.getElementById('lex-editor');
-      lexEd.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true, cancelable: true }));
+      lexEd.textContent = '继续写方案';
+      lexEd.focus();
+      lexEd.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 50));
       const safeWhenTypingDInEditor = window.__agChatAnnotator.getState().count === 2;
 
-      // Pressing bare 'd' on the page immediately deletes the hovered highlight!
+      // IME composition Option+D inside composer must NOT delete hovered highlight!
+      const imeOptDEv = new KeyboardEvent('keydown', { key: '∂', code: 'KeyD', altKey: true, isComposing: true, bubbles: true, cancelable: true });
+      lexEd.dispatchEvent(imeOptDEv);
+      await new Promise(r => setTimeout(r, 50));
+      const safeWhenComposingOptD = window.__agChatAnnotator.getState().count === 2 && !imeOptDEv.defaultPrevented;
+
+      // Pressing Option+D (macOS key='∂', code='KeyD') while composer is focused AND hovering highlight MUST delete it with zero editor pollution!
+      const optDEv = new KeyboardEvent('keydown', { key: '∂', code: 'KeyD', altKey: true, bubbles: true, cancelable: true });
+      lexEd.dispatchEvent(optDEv);
+      await new Promise(r => setTimeout(r, 90));
+      const countAfterOptDInEditor = window.__agChatAnnotator.getState().count;
+      const optDPreventedInEditor = optDEv.defaultPrevented;
+      const editorUnpollutedAfterOptD = lexEd.textContent === '继续写方案';
+      const editorKeptFocusAfterOptD = document.activeElement === lexEd;
+
+      // Non-hovered Option+D inside composer must pass through untouched!
+      const passEv = new KeyboardEvent('keydown', { key: '∂', code: 'KeyD', altKey: true, bubbles: true, cancelable: true });
+      lexEd.dispatchEvent(passEv);
+      await new Promise(r => setTimeout(r, 40));
+      const optDPassesThroughWhenNotHovered = !passEv.defaultPrevented;
+
+      // Restore via Undo toast, then test Option+Click instant delete without opening Popover!
+      document.querySelector('.ag-ann-toast-undo')?.click();
+      await new Promise(r => setTimeout(r, 90));
+      const countAfterOptDUndo = window.__agChatAnnotator.getState().count;
+
+      pThird.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true, clientX: rect3.left + 20, clientY: rect3.top + 8 }));
+      await new Promise(r => setTimeout(r, 90));
+      const countAfterOptClick = window.__agChatAnnotator.getState().count;
+      const popoverAfterOptClick = Boolean(document.querySelector('.ag-ann-popover'));
+
+      // Restore via Undo toast, re-hover, and verify bare 'd' on page (outside composer) still deletes!
+      document.querySelector('.ag-ann-toast-undo')?.click();
+      await new Promise(r => setTimeout(r, 90));
+      lexEd.blur();
+      pThird.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: rect3.left + 20, clientY: rect3.top + 8 }));
+      await new Promise(r => setTimeout(r, 90));
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 90));
       const countAfterKeyD = window.__agChatAnnotator.getState().count;
@@ -391,6 +429,15 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
         countAfterUndo,
         hoverOnThirdActive,
         safeWhenTypingDInEditor,
+        safeWhenComposingOptD,
+        countAfterOptDInEditor,
+        optDPreventedInEditor,
+        editorUnpollutedAfterOptD,
+        editorKeptFocusAfterOptD,
+        optDPassesThroughWhenNotHovered,
+        countAfterOptDUndo,
+        countAfterOptClick,
+        popoverAfterOptClick,
         countAfterKeyD,
         wcPathsForMathLine,
         paintIsDirectBodyChild,
@@ -454,6 +501,15 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
   assert.equal(r.countAfterUndo, 1, 'undo toast must restore quick-deleted highlight');
   assert.equal(r.hoverOnThirdActive, true, 'hovering an existing highlight must show hover highlight + tiny × button');
   assert.equal(r.safeWhenTypingDInEditor, true, 'pressing D while typing in composer must never delete hovered highlight');
+  assert.equal(r.safeWhenComposingOptD, true, 'pressing Option+D during IME composition must never delete hovered highlight');
+  assert.equal(r.countAfterOptDInEditor, 1, 'pressing Option+D while composer is focused and hovering highlight must delete it immediately');
+  assert.equal(r.optDPreventedInEditor, true, 'Option+D capture handler must preventDefault so composer stays clean');
+  assert.equal(r.editorUnpollutedAfterOptD, true, 'composer text must stay untouched after Option+D hover delete');
+  assert.equal(r.editorKeptFocusAfterOptD, true, 'Option+D hover delete must NOT steal focus away from composer');
+  assert.equal(r.optDPassesThroughWhenNotHovered, true, 'Option+D must pass through untouched when not hovering a highlight');
+  assert.equal(r.countAfterOptDUndo, 2, 'undo toast must restore Option+D deleted highlight');
+  assert.equal(r.countAfterOptClick, 1, 'Option+Click on highlight must immediately delete it');
+  assert.equal(r.popoverAfterOptClick, false, 'Option+Click instant delete must not open edit Popover');
   assert.equal(r.countAfterKeyD, 1, 'pressing bare D while hovering highlight must immediately delete it');
   assert.equal(r.wcPathsForMathLine, 1, `mixed bold+math line must merge into 1 calm single-wash watercolor path (got ${r.wcPathsForMathLine})`);
   assert.equal(r.paintIsDirectBodyChild, true, 'paint layer must be direct body child for real mix-blend-mode blending');
