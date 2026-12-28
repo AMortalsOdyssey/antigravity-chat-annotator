@@ -2,6 +2,17 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## v2.7.1 — Fix Invisible Windows WPF Desktop Pin & Stabilize macOS CI
+
+### Bug Fixes
+- **Windows Desktop Pin Visibility & Hardening (`src/native/pin-windows.ps1`, `src/desktop-pin.mjs`)**:
+  - Fixed a silent no-window bug on Windows caused by spawning PowerShell with `windowsHide: true`, `detached: true`, and `-WindowStyle Hidden`, which applied Win32 `STARTF_USESHOWWINDOW = SW_HIDE` to WPF's first `$win.ShowDialog()` call. Removed `-WindowStyle Hidden`, resolved the full `powershell.exe` path, and added an explicit double-reveal sequence (`Show` → visibility bounce → Win32 `ShowWindow(SW_SHOW)` / `SetWindowPos(HWND_TOPMOST)` + `Dispatcher.Run()`).
+  - Converted `pin-windows.ps1` to 100% pure ASCII (`[char]` escapes for UI labels and bullets) to prevent codepage corruption on Chinese Windows PowerShell 5.1, added explicit `Thickness`/`CornerRadius` helpers, `ScrollViewer` overflow protection, multi-line `Run` wrapping, full 8-color `fillColorArgb` + `hitTextColor` support, `try/catch` error logging into `daemon.log`, and graceful `inpage-fallback` if spawning fails.
+  - Added a real Windows WPF self-test in `tests/desktop-pin.test.mjs` executed on `windows-latest` CI.
+- **Drawer Focus Guard & macOS CI Stability**:
+  - Removed the discrete `visibility` transition from `.ag-ann-drawer[data-open="1"]` and added a `focusin` handler to cancel pending hover-close timers immediately when focusing drawer inputs.
+  - Unified `tests/hover-drawer.test.mjs` on `tests/helpers/chrome.mjs` with double-`rAF` flush and focus diagnostics, and relaxed the shared-CI 500 KB fallback scan budget in `tests/archive-and-stress.test.mjs`.
+
 ## v2.7.0 — 8-Color Editorial Dual-Token Palette, Textbook Watercolor & Tinted Brushes, and Locate-Only List Jump
 
 ### Palette, Brushes & Readability

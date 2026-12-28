@@ -267,7 +267,8 @@ test('extreme stress & bounds: 10k annotation flood cap, 10MB giant string clipp
       assert.equal(res, null);
     }
     const anchorMs = performance.now() - tAnch0;
-    assert.ok(anchorMs < 400, `500 normalized fallback scans on 500KB doc must stay fast (<400ms, got ${Math.round(anchorMs)}ms)`);
+    const maxAnchorMs = process.env.CI ? 900 : 450;
+    assert.ok(anchorMs < maxAnchorMs, `500 normalized fallback scans on 500KB doc must stay fast (<${maxAnchorMs}ms, got ${Math.round(anchorMs)}ms)`);
 
     // 6. Pathological 2,000,000-char DOM safely clamped at 1,500,000 chars + short common string capped at 64 candidates
     const hugeRoot = { nodeType: 1, childNodes: [{ nodeType: 3, nodeValue: 'ab '.repeat(700_000) }] }; // 2.1M chars

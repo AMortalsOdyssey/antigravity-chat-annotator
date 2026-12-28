@@ -5,13 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildClientBundle } from '../src/injector.mjs';
+import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
-const CHROME = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-].find((p) => fs.existsSync(p));
+const CHROME = findChromeExecutable();
 
 const SCRATCH = process.env.CHAT_ANNOTATOR_SCREENSHOT_DIR || path.join(os.tmpdir(), 'ag-ann-v25-test');
 
@@ -25,9 +21,9 @@ function runHeadless(htmlPath, { screenshotPath = '', timeout = 25000 } = {}) {
     '--virtual-time-budget=8000',
   ];
   if (screenshotPath) {
-    args.push(`--screenshot=${screenshotPath}`, `file://${htmlPath}`);
+    args.push(`--screenshot=${screenshotPath}`, toFileUrl(htmlPath));
   } else {
-    args.push('--dump-dom', `file://${htmlPath}`);
+    args.push('--dump-dom', toFileUrl(htmlPath));
   }
   return execFileSync(CHROME, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
 }
@@ -128,8 +124,16 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
     // 3. Focusing search input guards against mouseleave auto-collapse
     const dr = drawer.getBoundingClientRect();
     drawer.dispatchEvent(new MouseEvent('mouseenter', { clientX: dr.left + 40, clientY: dr.top + 40 }));
+    await wait(32);
     const searchInput = drawer.querySelector('.ag-ann-search');
     searchInput.focus();
+    const focusDebug = {
+      activeTag: document.activeElement?.tagName || '',
+      activeClass: document.activeElement?.className || '',
+      searchVis: searchInput ? getComputedStyle(searchInput).visibility : '',
+      drawerVis: drawer ? getComputedStyle(drawer).visibility : '',
+      hasFocus: document.hasFocus(),
+    };
     drawer.dispatchEvent(new MouseEvent('mouseleave', { clientX: dr.left - 120, clientY: dr.top + 40 }));
     await wait(320);
     const stayedOpenWhileTyping = window.__agChatAnnotator.getState().drawerOpen === true;
@@ -184,6 +188,7 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
       drawerOpenAttr,
       fabYielded,
       hasGpuTransition,
+      focusDebug,
       stayedOpenWhileTyping,
       collapsedAfterBlur,
       fabRestored,
@@ -222,7 +227,7 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
   assert.equal(res.drawerOpenAttr, true, 'drawer must set data-open=1');
   assert.equal(res.fabYielded, true, 'FAB must smoothly yield via data-drawer-open=1');
   assert.equal(res.hasGpuTransition, true, 'drawer must use GPU transform transition');
-  assert.equal(res.stayedOpenWhileTyping, true, 'search input focus must block auto-collapse');
+  assert.equal(res.stayedOpenWhileTyping, true, `search input focus must block auto-collapse (focusDebug=${JSON.stringify(res.focusDebug)})`);
   assert.equal(res.collapsedAfterBlur, true, 'blurring input with cursor outside must smoothly collapse');
   assert.equal(res.fabRestored, true, 'FAB must glide back when drawer collapses');
   assert.equal(res.reopenedByHover, true, 're-hovering FAB must open drawer again');

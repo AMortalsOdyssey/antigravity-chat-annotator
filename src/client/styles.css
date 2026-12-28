@@ -883,8 +883,7 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   will-change: transform, opacity;
   transition:
     transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 210ms cubic-bezier(0.16, 1, 0.3, 1),
-    visibility 0ms linear 0ms;
+    opacity 210ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .ag-ann-drawer[data-open="0"][data-settled="1"] {
   backdrop-filter: none;

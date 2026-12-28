@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { execFile } from 'node:child_process';
-import { buildPinCardHtml, normalizePinPayload, createDesktopPinManager } from '../src/desktop-pin.mjs';
+import { execFile, execFileSync } from 'node:child_process';
+import { buildPinCardHtml, normalizePinPayload, createDesktopPinManager, rgbaToWpfArgb } from '../src/desktop-pin.mjs';
 import { buildClientBundle } from '../src/injector.mjs';
 import { findChromeExecutable, toFileUrl } from './helpers/chrome.mjs';
 
@@ -117,12 +117,40 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
   });
   assert.equal(wr.mode, 'desktop-windows');
   assert.equal(winSpawned[0].cmd, 'powershell.exe');
+  assert.ok(!winSpawned[0].args.includes('-WindowStyle'), 'must NOT pass -WindowStyle Hidden (would suppress WPF ShowDialog)');
   assert.ok(winSpawned[0].args.some((a) => String(a).endsWith('pin-windows.ps1')));
   const winPayloadPath = winSpawned[0].args[winSpawned[0].args.length - 1];
   const winParsed = JSON.parse(fs.readFileSync(winPayloadPath, 'utf8'));
   assert.equal(winParsed.hasContext, true);
   assert.equal(winParsed.blocks.length, 1);
+  assert.match(winParsed.fillColorArgb, /^#[0-9A-F]{8}$/, 'Windows payload must include WPF #AARRGGBB fillColorArgb');
+  assert.match(winParsed.hitTextColor, /^#[0-9A-F]{6}$/i, 'Windows payload must include hitTextColor for 8-color parity');
   try { fs.unlinkSync(winPayloadPath); } catch {}
+
+  // 3b. rgbaToWpfArgb conversion + pure-ASCII pin-windows.ps1 + graceful fallback when spawn throws
+  assert.equal(rgbaToWpfArgb('rgba(253, 230, 138, 0.70)'), '#B3FDE68A');
+  assert.equal(rgbaToWpfArgb('rgba(244, 63, 94, 0.25)'), '#40F43F5E');
+  assert.equal(rgbaToWpfArgb('rgb(16, 185, 129)'), '#FF10B981');
+  assert.equal(rgbaToWpfArgb('#7c2d12'), '#FF7C2D12');
+  assert.equal(rgbaToWpfArgb('#80AABBCC'), '#80AABBCC');
+  assert.equal(rgbaToWpfArgb('not-a-color', '#B3FDE68A'), '#B3FDE68A');
+
+  const ps1Src = fs.readFileSync(new URL('../src/native/pin-windows.ps1', import.meta.url), 'utf8');
+  assert.equal(/[^\x00-\x7F]/.test(ps1Src), false, 'pin-windows.ps1 must stay 100% pure ASCII for Chinese Windows PowerShell 5.1');
+  assert.ok(ps1Src.includes('ExitAllFrames') && ps1Src.includes('ShowWindow') && ps1Src.includes('errorLogPath'), 'pin-windows.ps1 must include double-reveal and error logging');
+  assert.ok(ps1Src.includes('fillColorArgb') && ps1Src.includes('hitTextColor'), 'pin-windows.ps1 must consume 8-color dual-token colors');
+
+  const failLogs = [];
+  const winFailMgr = createDesktopPinManager({
+    platform: 'win32',
+    spawnImpl: () => {
+      throw new Error('EACCES policy blocked');
+    },
+    log: (m) => failLogs.push(m),
+  });
+  const wfr = winFailMgr.pin({ text: 'fallback pin', width: 380, height: 120 });
+  assert.equal(wfr.mode, 'inpage-fallback', 'Windows spawn failure must fall back gracefully to in-page pin');
+  assert.ok(failLogs.some((m) => m.includes('spawn failed')));
 
   // 4. Linux graceful in-page fallback
   const linMgr = createDesktopPinManager({ platform: 'linux' });
@@ -583,4 +611,65 @@ test('v2.3.1 regressions: zero reanchor spin on unmatched annotations, Quick-Pin
   assert.equal(rReg.hasDelBtn, true);
   assert.equal(rReg.delStillAliveAfterJitter, true, '× delete button MUST survive ev.buttons=1 mousemove jitter');
   assert.equal(rReg.countAfterDel, 1, 'clicking × delete button MUST delete the highlight immediately');
+});
+
+test('Windows real WPF desktop pin parses cleanly and opens a visible topmost window (win32 only)', { skip: process.platform !== 'win32' }, async () => {
+  const ps1Path = path.resolve(new URL('../src/native/pin-windows.ps1', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const parseCheck = execFileSync(
+    psExe,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${ps1Path.replace(/'/g, "''")}',[ref]$t,[ref]$e);if($e.Count -gt 0){$e|ForEach-Object{[Console]::Error.WriteLine($_.ToString())};exit 1};Write-Output 'PARSE_OK'`,
+    ],
+    { encoding: 'utf8', timeout: 15_000 }
+  );
+  assert.ok(parseCheck.includes('PARSE_OK'), `pin-windows.ps1 must parse with 0 errors (got ${parseCheck})`);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-win-pin-test-'));
+  const selfTestOut = path.join(tmpDir, 'pin-selftest.json');
+  const logs = [];
+  const mgr = createDesktopPinManager({ dataDir: tmpDir, log: (m) => logs.push(m) });
+  try {
+    const res = mgr.pin({
+      text: 'Windows WPF 实测置顶',
+      blocks: [
+        {
+          tag: 'p',
+          runs: [
+            { text: 'Context prefix ', hit: false },
+            { text: 'Windows WPF 实测置顶', hit: true, bold: true },
+            { text: ' suffix.', hit: false },
+          ],
+        },
+      ],
+      width: 420,
+      height: 140,
+      color: 'violet',
+      theme: 'light',
+      lang: 'zh',
+      selfTestMs: 600,
+      selfTestOut,
+    });
+    assert.equal(res.mode, 'desktop-windows');
+
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline && !fs.existsSync(selfTestOut)) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    const logPath = path.join(tmpDir, 'daemon.log');
+    const logBody = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+    assert.ok(fs.existsSync(selfTestOut), `Windows WPF pin must write selfTestOut (daemon.log=${logBody}; logs=${logs.join(' | ')})`);
+    const report = JSON.parse(fs.readFileSync(selfTestOut, 'utf8').replace(/^\uFEFF/, ''));
+    assert.equal(report.isVisible, true, `WPF IsVisible must be true (got ${JSON.stringify(report)})`);
+    assert.equal(report.win32Visible, true, `Win32 IsWindowVisible must be true (got ${JSON.stringify(report)})`);
+    assert.equal(report.topmost, true, `WPF Topmost must be true (got ${JSON.stringify(report)})`);
+    assert.ok(report.width >= 300 && report.height >= 60, `window dimensions must be valid (got ${JSON.stringify(report)})`);
+    assert.equal(logBody.includes('pin-windows error'), false, `daemon.log must contain zero pin-windows errors (got ${logBody})`);
+  } finally {
+    mgr.closeAll();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

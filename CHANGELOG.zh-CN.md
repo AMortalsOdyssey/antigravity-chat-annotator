@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) | **简体中文**
 
+## v2.7.1 — 修复 Windows 桌面置顶无反应（隐身启动）并稳定 macOS CI
+
+### 问题修复
+- **修复 Windows 点击图钉置顶无窗口显示（`src/native/pin-windows.ps1`、`src/desktop-pin.mjs`）**：
+  - 根因：`windowsHide: true` + `detached: true` 叠加 `-WindowStyle Hidden` 会向进程传入 Win32 `STARTF_USESHOWWINDOW = SW_HIDE`，吞掉 WPF 首次 `$win.ShowDialog()` 的显示指令，导致窗口后台运行却始终不可见。现已移除 `-WindowStyle Hidden`、解析完整 `powershell.exe` 路径，并在脚本内使用双阶段显式显示（`Show` → 可见性重置 → Win32 `ShowWindow(SW_SHOW)` / `SetWindowPos(HWND_TOPMOST)` + `Dispatcher.Run()`）。
+  - 将 `pin-windows.ps1` 全部转为纯 ASCII（中文按钮与符号改用 `[char]` 编码，彻底杜绝中文 Windows PowerShell 5.1 编码乱码），补齐显式 `Thickness`/`CornerRadius` 构造、`ScrollViewer` 溢出保护、多行 `Run` 自动换行、8 色 `fillColorArgb` + `hitTextColor`、异常写入 `daemon.log` 以及启动失败自动回退页内悬浮卡片（`inpage-fallback`）。
+  - 在 `tests/desktop-pin.test.mjs` 新增真实 Windows WPF 自检测试，由 GitHub Actions `windows-latest` CI 直接实测验证。
+- **抽屉聚焦防收起与 macOS CI 稳定性修复**：
+  - 移除 `.ag-ann-drawer[data-open="1"]` 的离散 `visibility` 过渡，并补齐 `focusin` 立即取消悬停关闭定时器。
+  - `tests/hover-drawer.test.mjs` 统一复用 `helpers/chrome.mjs` 并补充双 `rAF` 刷新与聚焦诊断信息；适当放宽 `tests/archive-and-stress.test.mjs` 在共享 CI 上的 500 KB 基准耗时上限。
+
 ## v2.7.0 — 8 色杂志级双色相调色板、教材感水彩与文字同色笔刷，以及列表点击仅定位不弹窗
 
 ### 配色、笔刷与可读性升级

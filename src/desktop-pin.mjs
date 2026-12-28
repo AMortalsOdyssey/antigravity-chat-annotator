@@ -29,6 +29,31 @@ const PIN_PALETTE = Object.freeze({
 
 const VALID_TAGS = new Set(['p', 'li', 'h', 'pre', 'quote']);
 
+export function rgbaToWpfArgb(cssColor, fallback = '#B3FDE68A') {
+  const s = String(cssColor || '').trim();
+  const rgbaMatch = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+  if (rgbaMatch) {
+    const r = Math.round(clampNum(rgbaMatch[1], 0, 255, 0));
+    const g = Math.round(clampNum(rgbaMatch[2], 0, 255, 0));
+    const b = Math.round(clampNum(rgbaMatch[3], 0, 255, 0));
+    const a = rgbaMatch[4] === undefined ? 255 : Math.round(clampNum(rgbaMatch[4], 0, 1, 1) * 255);
+    const hex = (n) => n.toString(16).toUpperCase().padStart(2, '0');
+    return `#${hex(a)}${hex(r)}${hex(g)}${hex(b)}`;
+  }
+  if (/^#[0-9a-f]{6}$/i.test(s)) return `#FF${s.slice(1).toUpperCase()}`;
+  if (/^#[0-9a-f]{8}$/i.test(s)) return s.toUpperCase();
+  return fallback;
+}
+
+function resolveWindowsPowerShellPath(env = process.env) {
+  const sysRoot = env?.SystemRoot || 'C:\\Windows';
+  const full = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  try {
+    if (fs.existsSync(full)) return full;
+  } catch {}
+  return 'powershell.exe';
+}
+
 function escapeHtml(str) {
   return String(str || '')
     .replace(/&/g, '&amp;')
@@ -662,7 +687,7 @@ export function createDesktopPinManager({
       try {
         if (fs.existsSync(file)) fs.unlinkSync(file);
       } catch {}
-    }, 15_000);
+    }, 45_000);
     t.unref?.();
     return file;
   }
@@ -711,27 +736,57 @@ export function createDesktopPinManager({
     if (platform === 'win32' && fs.existsSync(WINDOWS_PS1_PATH)) {
       evictOldestIfNeeded();
       const pal = PIN_PALETTE[norm.color] || PIN_PALETTE.amber;
-      const payloadFile = writeTempPayload({
+      const strokeColor = norm.theme === 'dark' ? pal.darkStroke : pal.stroke;
+      const fillColor = norm.theme === 'dark' ? pal.darkFill : pal.lightFill;
+      const fillColorArgb = rgbaToWpfArgb(fillColor, norm.theme === 'dark' ? '#3DF5B430' : '#B3FDE68A');
+      const hitTextColor = norm.theme === 'dark' ? pal.darkText : pal.lightText;
+      const payloadObj = {
         ...norm,
         parentPid: process.pid,
-        strokeColor: norm.theme === 'dark' ? pal.darkStroke : pal.stroke,
-        fillColor: norm.theme === 'dark' ? pal.darkFill : pal.lightFill,
-      });
-      const child = spawnImpl(
-        'powershell.exe',
-        ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', WINDOWS_PS1_PATH, payloadFile],
-        {
-          stdio: 'ignore',
-          detached: true,
-          windowsHide: true,
-        }
-      );
+        strokeColor,
+        fillColor,
+        fillColorArgb,
+        hitTextColor,
+        errorLogPath: dataDir ? path.join(dataDir, 'daemon.log') : '',
+      };
+      if (Number.isFinite(Number(rawPayload.selfTestMs)) && Number(rawPayload.selfTestMs) > 0 && typeof rawPayload.selfTestOut === 'string' && rawPayload.selfTestOut) {
+        payloadObj.selfTestMs = Math.round(Number(rawPayload.selfTestMs));
+        payloadObj.selfTestOut = rawPayload.selfTestOut;
+      }
+      const payloadFile = writeTempPayload(payloadObj);
+      const psBin = resolveWindowsPowerShellPath();
+      let child;
+      try {
+        child = spawnImpl(
+          psBin,
+          ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_PS1_PATH, payloadFile],
+          {
+            stdio: 'ignore',
+            detached: true,
+            windowsHide: true,
+          }
+        );
+      } catch (err) {
+        log(`[chat-annotator] Windows desktop pin spawn failed: ${err?.message || err}`);
+        return {
+          ok: true,
+          mode: 'inpage-fallback',
+          pinId,
+          width: winW,
+          height: winH,
+          payload: norm,
+        };
+      }
       child.unref?.();
       activePins.set(pinId, { child, createdAt: Date.now() });
       persistPinPids();
-      child.on?.('exit', () => {
+      log(`[chat-annotator] Windows desktop pin spawned (id=${pinId}, pid=${child.pid || '?'}, size=${winW}x${winH})`);
+      child.on?.('exit', (code, signal) => {
         activePins.delete(pinId);
         persistPinPids();
+        if ((code && code !== 0) || (signal && signal !== 'SIGTERM')) {
+          log(`[chat-annotator] Windows desktop pin exited (id=${pinId}, code=${code}, signal=${signal})`);
+        }
       });
       child.on?.('error', (err) => {
         activePins.delete(pinId);
