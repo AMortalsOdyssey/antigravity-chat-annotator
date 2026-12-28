@@ -12,6 +12,7 @@ if (-not $PayloadPath -or -not (Test-Path -LiteralPath $PayloadPath)) { exit 0 }
 $errorLogPath = ''
 $traceEnabled = $false
 $hb = $null
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Write-PinError([string]$msg) {
   $ts = [DateTime]::UtcNow.ToString('o')
@@ -23,7 +24,7 @@ function Write-PinError([string]$msg) {
       if ($dir -and -not (Test-Path -LiteralPath $dir)) {
         [void][System.IO.Directory]::CreateDirectory($dir)
       }
-      [System.IO.File]::AppendAllText($errorLogPath, "$line`r`n", [System.Text.Encoding]::UTF8)
+      [System.IO.File]::AppendAllText($errorLogPath, "$line`r`n", $utf8NoBom)
     } catch {}
   }
 }
@@ -37,11 +38,12 @@ function Write-PinTrace([string]$stage) {
     if ($dir -and -not (Test-Path -LiteralPath $dir)) {
       [void][System.IO.Directory]::CreateDirectory($dir)
     }
-    [System.IO.File]::AppendAllText($errorLogPath, "$line`r`n", [System.Text.Encoding]::UTF8)
+    [System.IO.File]::AppendAllText($errorLogPath, "$line`r`n", $utf8NoBom)
   } catch {}
 }
 
 try {
+  $ErrorActionPreference = 'Stop'
   $raw = [System.IO.File]::ReadAllText($PayloadPath, [System.Text.Encoding]::UTF8)
   try { Remove-Item -LiteralPath $PayloadPath -Force -ErrorAction SilentlyContinue } catch {}
   if (-not $raw) { exit 0 }
@@ -59,24 +61,6 @@ try {
   Add-Type -AssemblyName PresentationCore
   Add-Type -AssemblyName WindowsBase
   Write-PinTrace 'wpf_loaded'
-
-  try {
-    if (-not ('AgPinWin32' -as [type])) {
-      Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class AgPinWin32 {
-  [DllImport("user32.dll")]
-  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")]
-  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  [DllImport("user32.dll")]
-  public static extern bool IsWindowVisible(IntPtr hWnd);
-}
-"@ -ErrorAction Stop
-    }
-  } catch {}
-  Write-PinTrace 'win32_ready'
 
   function New-Thickness([double]$l, [double]$t, [double]$r, [double]$b) {
     return New-Object System.Windows.Thickness($l, $t, $r, $b)
@@ -112,6 +96,7 @@ public static class AgPinWin32 {
   $win.ResizeMode = [System.Windows.ResizeMode]::NoResize
   $win.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
   $win.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
+  Write-PinTrace 'win_created'
 
   $bgBrush = Safe-Brush $(if ($isDark) { '#151821' } else { '#FFFFFF' }) '#FFFFFF'
   $borderBrush = Safe-Brush $(if ($isDark) { '#26FFFFFF' } else { '#220F172A' }) '#220F172A'
@@ -145,7 +130,8 @@ public static class AgPinWin32 {
   $shadow.BlurRadius = 18
   $shadow.ShadowDepth = 4
   $shadow.Opacity = 0.25
-  $outer.Effect = $shadow
+  try { $outer.Effect = $shadow } catch {}
+  Write-PinTrace 'brushes_ok'
 
   $rootGrid = New-Object System.Windows.Controls.Grid
   $stack = New-Object System.Windows.Controls.StackPanel
@@ -264,6 +250,7 @@ public static class AgPinWin32 {
     $cmtBorder.Child = $cmtTb
     [void]$stack.Children.Add($cmtBorder)
   }
+  Write-PinTrace 'blocks_ok'
 
   [void]$rootGrid.Children.Add($stack)
 
@@ -296,11 +283,11 @@ public static class AgPinWin32 {
     return $b
   }
 
-  $lblFocus = $(if ($isEn) { 'Focus' } else { [string]::new([char[]]@(0x805A, 0x7126)) })
-  $lblClear = $(if ($isEn) { 'Original' } else { [string]::new([char[]]@(0x539F, 0x56FE)) })
-  $lblCopy = $(if ($isEn) { 'Copy' } else { [string]::new([char[]]@(0x590D, 0x5236)) })
-  $lblCopied = $(if ($isEn) { 'Copied' } else { [string]::new([char[]]@(0x5DF2, 0x590D, 0x5236)) })
-  $lblCopyImg = $(if ($isEn) { 'Copy Image' } else { [string]::new([char[]]@(0x590D, 0x5236, 0x56FE, 0x7247)) })
+  $lblFocus = $(if ($isEn) { 'Focus' } else { '' + [char]0x805A + [char]0x7126 })
+  $lblClear = $(if ($isEn) { 'Original' } else { '' + [char]0x539F + [char]0x56FE })
+  $lblCopy = $(if ($isEn) { 'Copy' } else { '' + [char]0x590D + [char]0x5236 })
+  $lblCopied = $(if ($isEn) { 'Copied' } else { '' + [char]0x5DF2 + [char]0x590D + [char]0x5236 })
+  $lblCopyImg = $(if ($isEn) { 'Copy Image' } else { '' + [char]0x590D + [char]0x5236 + [char]0x56FE + [char]0x7247 })
 
   if ($hasContext) {
     $btnFocus = Make-Btn $lblFocus
@@ -353,6 +340,7 @@ public static class AgPinWin32 {
   $miCopy.Add_Click($copyImageBlock)
   [void]$ctxMenu.Items.Add($miCopy)
   $outer.ContextMenu = $ctxMenu
+  Write-PinTrace 'toolbar_ok'
 
   $outer.Child = $rootGrid
   $win.Content = $outer
@@ -426,15 +414,29 @@ public static class AgPinWin32 {
     $stTimer.Add_Tick({
       try {
         $stTimer.Stop()
+        Write-PinTrace 'selftest_tick'
         $hwndCheck = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
         $w32Vis = $false
-        if ($hwndCheck -ne [IntPtr]::Zero -and ('AgPinWin32' -as [type])) {
-          $w32Vis = [bool][AgPinWin32]::IsWindowVisible($hwndCheck)
+        if ($hwndCheck -ne [IntPtr]::Zero) {
+          try {
+            if (-not ('AgPin.U32' -as [type])) {
+              Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);' -Name U32 -Namespace AgPin -ErrorAction Stop | Out-Null
+            }
+            $w32Vis = [bool][AgPin.U32]::IsWindowVisible($hwndCheck)
+          } catch {
+            Write-PinError "selftest win32 check: $($_.Exception.Message)"
+          }
+        }
+        $labelsOk = if ($isEn) {
+          ($lblFocus -eq 'Focus' -and $lblClear -eq 'Original' -and $lblCopy -eq 'Copy' -and $lblCopied -eq 'Copied' -and $lblCopyImg -eq 'Copy Image')
+        } else {
+          ($lblFocus.Length -eq 2 -and $lblClear.Length -eq 2 -and $lblCopy.Length -eq 2 -and $lblCopied.Length -eq 3 -and $lblCopyImg.Length -eq 4)
         }
         $report = @{
           isVisible = [bool]$win.IsVisible
           win32Visible = $w32Vis
           topmost = [bool]$win.Topmost
+          labelsOk = [bool]$labelsOk
           width = [Math]::Round($win.ActualWidth)
           height = [Math]::Round($win.ActualHeight)
           hasHwnd = ($hwndCheck -ne [IntPtr]::Zero)
@@ -443,7 +445,7 @@ public static class AgPinWin32 {
         if ($stDir -and -not (Test-Path -LiteralPath $stDir)) {
           [void][System.IO.Directory]::CreateDirectory($stDir)
         }
-        [System.IO.File]::WriteAllText($selfTestOut, $report, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($selfTestOut, $report, $utf8NoBom)
         Write-PinTrace 'selftest_written'
         $win.Close()
       } catch {
@@ -454,16 +456,10 @@ public static class AgPinWin32 {
     $stTimer.Start()
   }
 
-  # Bulletproof double-reveal: defeats one-shot STARTF_USESHOWWINDOW=SW_HIDE when spawned with windowsHide
+  # Pure-WPF double-reveal: defeats one-shot STARTF_USESHOWWINDOW=SW_HIDE without slow csc.exe startup
   $win.Show()
-  $win.Visibility = [System.Windows.Visibility]::Collapsed
-  $win.Visibility = [System.Windows.Visibility]::Visible
+  $win.Hide()
   $win.Show()
-  $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
-  if ($hwnd -ne [IntPtr]::Zero -and ('AgPinWin32' -as [type])) {
-    [void][AgPinWin32]::ShowWindow($hwnd, 5)
-    [void][AgPinWin32]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x0043)
-  }
   $win.Topmost = $false
   $win.Topmost = $true
   [void]$win.Activate()

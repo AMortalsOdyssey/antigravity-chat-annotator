@@ -761,7 +761,7 @@ export function createDesktopPinManager({
           psBin,
           ['-STA', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_PS1_PATH, payloadFile],
           {
-            stdio: 'ignore',
+            stdio: ['ignore', 'ignore', 'pipe'],
             detached: false,
             windowsHide: true,
           }
@@ -777,6 +777,20 @@ export function createDesktopPinManager({
           payload: norm,
         };
       }
+      let stderrBuf = '';
+      let stderrLogged = false;
+      const flushStderr = () => {
+        if (stderrLogged) return;
+        const msg = stderrBuf.trim();
+        if (!msg) return;
+        stderrLogged = true;
+        log(`[chat-annotator] Windows desktop pin stderr (id=${pinId}): ${msg}`);
+      };
+      child.stderr?.on?.('data', (chunk) => {
+        if (stderrBuf.length < 4096) stderrBuf += String(chunk).slice(0, 4096 - stderrBuf.length);
+      });
+      child.stderr?.on?.('end', flushStderr);
+      child.stderr?.unref?.();
       child.unref?.();
       activePins.set(pinId, { child, createdAt: Date.now() });
       persistPinPids();
@@ -784,10 +798,12 @@ export function createDesktopPinManager({
       child.on?.('exit', (code, signal) => {
         activePins.delete(pinId);
         persistPinPids();
+        flushStderr();
         if ((code && code !== 0) || (signal && signal !== 'SIGTERM')) {
           log(`[chat-annotator] Windows desktop pin exited (id=${pinId}, code=${code}, signal=${signal})`);
         }
       });
+      child.on?.('close', flushStderr);
       child.on?.('error', (err) => {
         activePins.delete(pinId);
         persistPinPids();

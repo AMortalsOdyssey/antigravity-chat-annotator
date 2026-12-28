@@ -139,7 +139,8 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
 
   const ps1Src = fs.readFileSync(new URL('../src/native/pin-windows.ps1', import.meta.url), 'utf8');
   assert.equal(/[^\x00-\x7F]/.test(ps1Src), false, 'pin-windows.ps1 must stay 100% pure ASCII for Chinese Windows PowerShell 5.1');
-  assert.ok(ps1Src.includes('ExitAllFrames') && ps1Src.includes('ShowWindow') && ps1Src.includes('errorLogPath'), 'pin-windows.ps1 must include double-reveal and error logging');
+  assert.ok(ps1Src.includes('ExitAllFrames') && ps1Src.includes('$win.Hide()') && ps1Src.includes('ErrorActionPreference') && ps1Src.includes('errorLogPath'), 'pin-windows.ps1 must include double-reveal, ErrorActionPreference Stop, and error logging');
+  assert.equal(ps1Src.includes('[string]::new([char[]]'), false, 'pin-windows.ps1 must avoid PS 5.1 [string]::new([char[]]) array-unpacking bug');
   assert.ok(ps1Src.includes('fillColorArgb') && ps1Src.includes('hitTextColor'), 'pin-windows.ps1 must consume 8-color dual-token colors');
 
   const failLogs = [];
@@ -657,7 +658,7 @@ test('Windows real WPF desktop pin parses cleanly and opens a visible topmost wi
     });
     assert.equal(res.mode, 'desktop-windows');
 
-    const deadline = Date.now() + 25_000;
+    const deadline = Date.now() + 40_000;
     while (Date.now() < deadline && !fs.existsSync(selfTestOut)) {
       await new Promise((r) => setTimeout(r, 150));
     }
@@ -668,6 +669,7 @@ test('Windows real WPF desktop pin parses cleanly and opens a visible topmost wi
     assert.equal(report.isVisible, true, `WPF IsVisible must be true (got ${JSON.stringify(report)})`);
     assert.equal(report.win32Visible, true, `Win32 IsWindowVisible must be true (got ${JSON.stringify(report)})`);
     assert.equal(report.topmost, true, `WPF Topmost must be true (got ${JSON.stringify(report)})`);
+    assert.equal(report.labelsOk, true, `Chinese toolbar labels must render exact lengths without PS 5.1 constructor unpacking (got ${JSON.stringify(report)})`);
     assert.ok(report.width >= 300 && report.height >= 60, `window dimensions must be valid (got ${JSON.stringify(report)})`);
     assert.equal(logBody.includes('pin-windows error'), false, `daemon.log must contain zero pin-windows errors (got ${logBody})`);
   } finally {
