@@ -488,22 +488,30 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     const drawerOverflow = drawer ? drawer.scrollWidth - drawer.clientWidth : -1;
     const cardOverflows = Array.from(document.querySelectorAll('.ag-ann-card')).filter((c) => c.scrollWidth > c.clientWidth + 1).length;
 
-    // 0a. Click intermediate turn #15 inside aggregated vertical bar -> must call native navigateTo(410) directly!
+    // 0a. Click intermediate turn #15 inside aggregated vertical bar -> locate & flash only (no popover!)
     const nativeNavCard = Array.from(document.querySelectorAll('.ag-ann-card')).find((c) => c.textContent.includes('聚合竖线直达目标'));
     nativeNavCard.querySelector('.ag-ann-card-quote').click();
     await wait(550);
     const nativeNavCallsAfter15 = (window.__nativeNavigateToCalls || []).slice();
+    const popOpenAfter15Quote = Boolean(document.querySelector('.ag-ann-popover'));
+    const flashAfter15Quote = CSS.highlights.has('ag-ann-hl-flash');
+    nativeNavCard.querySelector('.ag-ann-card-acts .ag-ann-icon-btn[data-act="comment"]').click();
+    await wait(400);
     const popTurnPillAfter15 = document.querySelector('.ag-ann-popover .ag-ann-turn-pill')?.textContent?.trim() || '';
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(100);
 
-    // 0b. Click turnIndex=12 inside aggregated chapter -> must jump directly with ZERO Load older clicks!
+    // 0b. Click turnIndex=12 inside aggregated chapter -> locate & flash directly with ZERO Load older clicks and NO popover!
     const chapterCard = Array.from(document.querySelectorAll('.ag-ann-card')).find((c) => c.textContent.includes('第 13 轮章节直达'));
     chapterCard.querySelector('.ag-ann-card-quote').click();
     await wait(650);
     const chapterExpanded = Boolean(window.__chapterExpanded) || (window.__nativeNavigateToCalls || []).includes(360);
     const navTurn12Clicked = Boolean(window.__navTurn12Clicked) || (window.__nativeNavigateToCalls || []).includes(360);
     const loadClicksDuringTurnJump = window.__loadOlderClicks || 0;
+    const popOpenAfterTurnQuote = Boolean(document.querySelector('.ag-ann-popover'));
+    const flashAfterTurnQuote = CSS.highlights.has('ag-ann-hl-flash');
+    chapterCard.querySelector('.ag-ann-card-acts .ag-ann-icon-btn[data-act="comment"]').click();
+    await wait(400);
     const popTurnPillAfterTurnJump = document.querySelector('.ag-ann-popover .ag-ann-turn-pill')?.textContent?.trim() || '';
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -514,6 +522,10 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     detailsCard.querySelector('.ag-ann-card-quote').click();
     await wait(420);
     const detailsOpened = Boolean(document.getElementById('closed-det')?.open);
+    const popOpenAfterDetailsQuote = Boolean(document.querySelector('.ag-ann-popover'));
+    const flashAfterDetailsQuote = CSS.highlights.has('ag-ann-hl-flash');
+    detailsCard.querySelector('.ag-ann-card-acts .ag-ann-icon-btn[data-act="comment"]').click();
+    await wait(400);
     const popSessionAfterDetails = document.querySelector('.ag-ann-pop-session .ag-ann-card-session-name')?.textContent?.trim() || '';
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -523,6 +535,10 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     oldCard.querySelector('.ag-ann-card-quote').click();
     await wait(1300);
     const loadClicksAfterOld = window.__loadOlderClicks || 0;
+    const popOpenAfterOldQuote = Boolean(document.querySelector('.ag-ann-popover'));
+    const flashAfterOldQuote = CSS.highlights.has('ag-ann-hl-flash');
+    oldCard.querySelector('.ag-ann-card-acts .ag-ann-icon-btn[data-act="comment"]').click();
+    await wait(400);
     const popQuoteAfterOld = document.querySelector('.ag-ann-pop-quote')?.textContent?.trim() || '';
     const popSessionAfterOld = document.querySelector('.ag-ann-pop-session .ag-ann-card-session-name')?.textContent?.trim() || '';
 
@@ -544,17 +560,25 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
       navDotCount,
       navGroupTickCount,
       nativeNavCallsAfter15,
+      popOpenAfter15Quote,
+      flashAfter15Quote,
       popTurnPillAfter15,
       chapterExpanded,
       navTurn12Clicked,
       loadClicksDuringTurnJump,
+      popOpenAfterTurnQuote,
+      flashAfterTurnQuote,
       popTurnPillAfterTurnJump,
       backfilledDetailsTurnIndex: savedDetailsAnn?.anchor?.turnIndex ?? -1,
       drawerOverflow,
       cardOverflows,
       detailsOpened,
+      popOpenAfterDetailsQuote,
+      flashAfterDetailsQuote,
       popSessionAfterDetails,
       loadClicksAfterOld,
+      popOpenAfterOldQuote,
+      flashAfterOldQuote,
       popQuoteAfterOld,
       popSessionAfterOld,
       missingToast,
@@ -590,18 +614,26 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     assert.ok(res.navDotCount >= 1, `left navigator rail must render colored highlight indicator (got ${res.navDotCount})`);
     assert.equal(res.navGroupTickCount, 1, 'multiple highlights inside one aggregated vertical bar must deduplicate into 1 sleek vertical group tick');
     assert.ok(res.nativeNavCallsAfter15.includes(410), `must invoke native navigateTo(410) for intermediate turn #15 inside aggregated bar (got ${JSON.stringify(res.nativeNavCallsAfter15)})`);
-    assert.equal(res.popTurnPillAfter15, '#15', 'popover must show #15 turn pill after native navigateTo jump');
+    assert.equal(res.popOpenAfter15Quote, false, 'clicking card quote must locate only without opening popover');
+    assert.equal(res.flashAfter15Quote, true, 'clicking card quote must flash located highlight');
+    assert.equal(res.popTurnPillAfter15, '#15', 'clicking comment button must open popover with #15 turn pill');
     assert.equal(res.chapterExpanded, true, 'turnIndex=12 inside collapsed chapter must expand chapter group');
     assert.equal(res.navTurn12Clicked, true, 'turnIndex=12 must click exact navigator turn button');
     assert.equal(res.loadClicksDuringTurnJump, 0, 'O(1) navigator turn jump must not require Load older messages');
-    assert.equal(res.popTurnPillAfterTurnJump, '#13', 'popover must show #13 turn pill');
+    assert.equal(res.popOpenAfterTurnQuote, false, 'clicking chapter card quote must locate only without opening popover');
+    assert.equal(res.flashAfterTurnQuote, true, 'clicking chapter card quote must flash located highlight');
+    assert.equal(res.popTurnPillAfterTurnJump, '#13', 'clicking comment button must open popover with #13 turn pill');
     assert.ok(res.backfilledDetailsTurnIndex >= 0, `resolved legacy annotation must auto-backfill turnIndex (got ${res.backfilledDetailsTurnIndex})`);
     assert.ok(res.drawerOverflow <= 1, `drawer must not overflow horizontally (got ${res.drawerOverflow})`);
     assert.equal(res.cardOverflows, 0, 'cards must not overflow horizontally');
     assert.equal(res.detailsOpened, true, 'clicking annotation inside closed <details> must auto-open it');
+    assert.equal(res.popOpenAfterDetailsQuote, false, 'clicking details card quote must locate only without opening popover');
+    assert.equal(res.flashAfterDetailsQuote, true, 'clicking details card quote must flash located highlight');
     assert.equal(res.popSessionAfterDetails, 'Merge And Refine Feishu Documents');
     assert.equal(res.loadClicksAfterOld, 3, 'clicking older paginated annotation must auto-click Load older messages until found');
-    assert.ok(res.popQuoteAfterOld.includes('channel=facebook&userStage=new_24h'), 'popover must open on located paginated quote');
+    assert.equal(res.popOpenAfterOldQuote, false, 'clicking paginated card quote must locate only without opening popover');
+    assert.equal(res.flashAfterOldQuote, true, 'clicking paginated card quote must flash located highlight');
+    assert.ok(res.popQuoteAfterOld.includes('channel=facebook&userStage=new_24h'), 'clicking comment button must open popover on located paginated quote');
     assert.equal(res.popSessionAfterOld, 'Merge And Refine Feishu Documents');
     assert.ok(
       res.missingToast.includes('未') || res.missingToast.includes('not'),

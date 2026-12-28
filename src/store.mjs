@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const SCHEMA_VERSION = 1;
-export const VALID_COLORS = Object.freeze(['amber', 'sage', 'cobalt', 'coral']);
+export const VALID_COLORS = Object.freeze(['amber', 'sage', 'cobalt', 'coral', 'violet', 'orange', 'lime', 'slate']);
 export const VALID_STYLES = Object.freeze(['watercolor', 'marker', 'underline', 'wavy']);
 export const VALID_UPDATE_MODES = Object.freeze(['off', 'notify', 'auto']);
 export const VALID_LANGUAGES = Object.freeze(['auto', 'zh', 'en']);
@@ -19,6 +19,10 @@ export const COLOR_META = Object.freeze({
   sage: { id: 'sage', label: '确认', enLabel: 'Confirmed' },
   cobalt: { id: 'cobalt', label: '待查', enLabel: 'Follow-up' },
   coral: { id: 'coral', label: '问题', enLabel: 'Issue' },
+  violet: { id: 'violet', label: '灵感', enLabel: 'Idea' },
+  orange: { id: 'orange', label: '待办', enLabel: 'Todo' },
+  lime: { id: 'lime', label: '思路', enLabel: 'Draft' },
+  slate: { id: 'slate', label: '备注', enLabel: 'Note' },
 });
 
 export function normalizeFabDock(raw, fallback = DEFAULT_FAB_DOCK) {

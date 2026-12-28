@@ -17,10 +17,14 @@ const MACOS_JXA_PATH = path.join(__dirname, 'native', 'pin-macos.jxa');
 const WINDOWS_PS1_PATH = path.join(__dirname, 'native', 'pin-windows.ps1');
 
 const PIN_PALETTE = Object.freeze({
-  amber: { lightFill: 'rgba(245, 178, 38, 0.20)', darkFill: 'rgba(246, 194, 72, 0.22)', stroke: '#d98a16', darkStroke: '#f3b23a' },
-  sage: { lightFill: 'rgba(34, 171, 118, 0.18)', darkFill: 'rgba(66, 208, 152, 0.20)', stroke: '#1a9464', darkStroke: '#38c993' },
-  cobalt: { lightFill: 'rgba(56, 130, 246, 0.17)', darkFill: 'rgba(104, 168, 255, 0.20)', stroke: '#2b6ee0', darkStroke: '#62a3ff' },
-  coral: { lightFill: 'rgba(232, 74, 102, 0.17)', darkFill: 'rgba(248, 118, 144, 0.20)', stroke: '#d43f5a', darkStroke: '#f56c85' },
+  amber: { lightFill: 'rgba(253, 230, 138, 0.70)', darkFill: 'rgba(245, 180, 48, 0.24)', lightText: '#78350f', darkText: '#fde68a', stroke: '#b45309', darkStroke: '#fbbf24' },
+  sage: { lightFill: 'rgba(167, 243, 208, 0.66)', darkFill: 'rgba(16, 185, 129, 0.24)', lightText: '#064e3b', darkText: '#a7f3d0', stroke: '#047857', darkStroke: '#34d399' },
+  cobalt: { lightFill: 'rgba(186, 230, 253, 0.70)', darkFill: 'rgba(56, 189, 248, 0.24)', lightText: '#0c4a6e', darkText: '#bae6fd', stroke: '#0369a1', darkStroke: '#38bdf8' },
+  coral: { lightFill: 'rgba(254, 205, 211, 0.72)', darkFill: 'rgba(244, 63, 94, 0.25)', lightText: '#881337', darkText: '#fecdd3', stroke: '#be123c', darkStroke: '#fb7185' },
+  violet: { lightFill: 'rgba(221, 214, 254, 0.70)', darkFill: 'rgba(139, 92, 246, 0.26)', lightText: '#4c1d95', darkText: '#ddd6fe', stroke: '#6d28d9', darkStroke: '#a78bfa' },
+  orange: { lightFill: 'rgba(254, 215, 170, 0.70)', darkFill: 'rgba(249, 115, 22, 0.25)', lightText: '#7c2d12', darkText: '#fed7aa', stroke: '#c2410c', darkStroke: '#fb923c' },
+  lime: { lightFill: 'rgba(217, 249, 157, 0.66)', darkFill: 'rgba(132, 204, 22, 0.23)', lightText: '#365314', darkText: '#d9f99d', stroke: '#4d7c0f', darkStroke: '#a3e635' },
+  slate: { lightFill: 'rgba(226, 232, 240, 0.76)', darkFill: 'rgba(148, 163, 184, 0.24)', lightText: '#334155', darkText: '#e2e8f0', stroke: '#475569', darkStroke: '#94a3b8' },
 });
 
 const VALID_TAGS = new Set(['p', 'li', 'h', 'pre', 'quote']);
@@ -169,6 +173,7 @@ export function buildPinCardHtml(rawPayload = {}) {
   const pal = PIN_PALETTE[p.color] || PIN_PALETTE.amber;
   const strokeColor = isDark ? pal.darkStroke : pal.stroke;
   const fillColor = isDark ? pal.darkFill : pal.lightFill;
+  const hitTextColor = isDark ? pal.darkText : pal.lightText;
 
   const cardBg = isDark ? '#151821' : '#ffffff';
   const cardBorder = isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(15, 23, 42, 0.13)';
@@ -291,11 +296,12 @@ export function buildPinCardHtml(rawPayload = {}) {
   }
   /* Sharp vector highlighted runs */
   .pin-hit {
-    color: ${textColor};
+    color: ${hitTextColor};
     background: ${fillColor};
     border-radius: 4px;
     padding: 1px 3px;
-    box-shadow: inset 0 0 0 1px ${strokeColor}66;
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px ${strokeColor}40;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }

@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const SERVER_INFO = {
   name: 'chat-annotator',
-  version: '2.6.5',
+  version: '2.7.0',
 };
 const MAX_MCP_LINE_BYTES = 512 * 1024;
 
@@ -80,7 +80,8 @@ export const TOOLS = [
         color: {
           type: 'string',
           enum: [...VALID_COLORS],
-          description: 'Filter by highlight color: amber (重点), sage (确认), cobalt (待查), coral (问题).',
+          description:
+            'Filter by highlight color: amber (重点), sage (确认), cobalt (待查), coral (问题), violet (灵感), orange (待办), lime (思路), slate (备注).',
         },
         only_with_comments: {
           type: 'boolean',

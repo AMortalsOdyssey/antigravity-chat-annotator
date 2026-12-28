@@ -317,6 +317,7 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
       await new Promise(r => setTimeout(r, 140));
 
       const wcPathsForMathLine = document.querySelectorAll('#ag-chat-annotator-paint-layer svg path').length;
+      const wcTextTintActive = CSS.highlights.has('ag-ann-hl-watercolor-amber');
       const paintIsDirectBodyChild = document.getElementById('ag-chat-annotator-paint-layer')?.parentElement === document.body;
 
       // 5. Click pAuto highlight -> Popover opens -> open brush dropdown (▾) -> switch current to underline & default to wavy!
@@ -440,6 +441,7 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
         popoverAfterOptClick,
         countAfterKeyD,
         wcPathsForMathLine,
+        wcTextTintActive,
         paintIsDirectBodyChild,
         popoverOpenedOnClick,
         brushMenuOpened,
@@ -512,6 +514,7 @@ test('v1.7.0 functional acceptance: marker default, refined watercolor, hover em
   assert.equal(r.popoverAfterOptClick, false, 'Option+Click instant delete must not open edit Popover');
   assert.equal(r.countAfterKeyD, 1, 'pressing bare D while hovering highlight must immediately delete it');
   assert.equal(r.wcPathsForMathLine, 1, `mixed bold+math line must merge into 1 calm single-wash watercolor path (got ${r.wcPathsForMathLine})`);
+  assert.equal(r.wcTextTintActive, true, 'watercolor brush must register paired text-color highlight bucket');
   assert.equal(r.paintIsDirectBodyChild, true, 'paint layer must be direct body child for real mix-blend-mode blending');
   assert.equal(r.popoverOpenedOnClick, true, 'clicking highlighted text must open Popover');
   assert.equal(r.brushMenuOpened, true, 'clicking ▾ trigger must open brush dropdown menu');

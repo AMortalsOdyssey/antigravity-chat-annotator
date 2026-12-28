@@ -267,3 +267,41 @@ test('store persists fabDock edge/ratio safely and rejects invalid edges (e.g. b
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('store supports all 8 semantic colors across CRUD, settings, filtering, markdown export, and fallback coercion', () => {
+  const dir = mkTempDir();
+  try {
+    const store = createAnnotationStore({ dataDir: dir });
+    const cid = 'conv-v27-colors';
+    const colors = ['amber', 'sage', 'cobalt', 'coral', 'violet', 'orange', 'lime', 'slate'];
+    for (const c of colors) {
+      const created = store.createAnnotation({
+        conversationId: cid,
+        conversationTitle: '8 色调色板验收',
+        color: c,
+        anchor: { exact: `示例文本-${c}` },
+      });
+      assert.equal(created.annotation.color, c);
+      const saved = store.saveSettings({ defaultColor: c });
+      assert.equal(saved.defaultColor, c);
+      const filtered = store.queryAnnotations({ conversationId: cid, color: c });
+      assert.equal(filtered.count, 1);
+      assert.equal(filtered.hits[0].color, c);
+    }
+
+    const fallback = store.createAnnotation({
+      conversationId: cid,
+      color: 'neon-unknown',
+      anchor: { exact: '未知颜色兜底' },
+    });
+    assert.equal(fallback.annotation.color, 'amber');
+
+    const groupedMd = store.exportMarkdown(cid, { groupBy: 'color' });
+    assert.match(groupedMd, /## 灵感（1）/);
+    assert.match(groupedMd, /## 待办（1）/);
+    assert.match(groupedMd, /## 思路（1）/);
+    assert.match(groupedMd, /## 备注（1）/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

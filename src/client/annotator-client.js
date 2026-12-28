@@ -31,18 +31,22 @@
     { id: 'sage', key: '2' },
     { id: 'cobalt', key: '3' },
     { id: 'coral', key: '4' },
+    { id: 'violet', key: '5' },
+    { id: 'orange', key: '6' },
+    { id: 'lime', key: '7' },
+    { id: 'slate', key: '8' },
   ];
   const BRUSH_STYLES = [{ id: 'marker' }, { id: 'watercolor' }, { id: 'underline' }, { id: 'wavy' }];
 
   const I18N = {
     zh: {
-      colors: { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题' },
+      colors: { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题', violet: '灵感', orange: '待办', lime: '思路', slate: '备注' },
       brushes: { marker: '背景色', watercolor: '水彩笔', underline: '下划线', wavy: '波浪线' },
       sampleText: '示例文字',
       fabLabel: '标记',
       fabTitle: `悬停展开抽屉 · 按住拖动吸靠左/右/顶边 · 点击固定 (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
-      quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~4 选色 · C 评论`,
+      quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~8 选色 · C 评论`,
       quickPinAria: '钉在桌面',
       quickPinTitle: '钉在桌面（P · 矢量聚焦置顶）',
       pinToDesktop: '钉在桌面（矢量聚焦置顶）',
@@ -143,7 +147,7 @@
       searchGlobalPh: '搜索高亮原文或评论…',
       emptyScoped: '当前筛选下暂无标记。',
       emptySearch: '没有匹配的标记。',
-      emptyClickMode: (b) => `划选文字后点右上角标记钮，即可用「${b}」高亮（1~4 选色，C 评论）。\n日常双击与复制不受打扰。`,
+      emptyClickMode: (b) => `划选文字后点右上角标记钮，即可用「${b}」高亮（1~8 选色，C 评论）。\n日常双击与复制不受打扰。`,
       emptyInstantMode: (b) => `拖选正文松手即用「${b}」自动高亮。\n点击高亮可改色、换笔刷或写评论。`,
       btnQuoteBatch: (n) => `引用给 Agent (${n})`,
       batchBtnTitle: '用官方原生 Quote 胶囊将列表标记与评论填入输入框',
@@ -251,13 +255,13 @@
       toastOpenSidebar: (title) => `请从左侧栏打开「${title}」，打开后将自动定位`,
     },
     en: {
-      colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue' },
+      colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue', violet: 'Idea', orange: 'Todo', lime: 'Draft', slate: 'Note' },
       brushes: { marker: 'Marker', watercolor: 'Watercolor', underline: 'Underline', wavy: 'Wavy' },
       sampleText: 'Sample',
       fabLabel: 'Notes',
       fabTitle: `Hover to expand · Drag to dock left/right/top · Click to pin (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
-      quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-4 color · C comment`,
+      quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-8 color · C comment`,
       quickPinAria: 'Pin to desktop',
       quickPinTitle: 'Pin to desktop (P · vector spotlight card)',
       pinToDesktop: 'Pin to desktop',
@@ -360,7 +364,7 @@
       searchGlobalPh: 'Search highlights or notes…',
       emptyScoped: 'No highlights in this view.',
       emptySearch: 'No matching highlights.',
-      emptyClickMode: (b) => `Select text and click the top-right badge to mark with ${b} (1-4 color, C note).\nCopying and double-clicking stay untouched.`,
+      emptyClickMode: (b) => `Select text and click the top-right badge to mark with ${b} (1-8 color, C note).\nCopying and double-clicking stay untouched.`,
       emptyInstantMode: (b) => `Drag across text to highlight immediately with ${b}.\nClick any highlight to edit or comment.`,
       btnQuoteBatch: (n) => `Quote (${n})`,
       batchBtnTitle: 'Insert visible highlights & notes as native Quote pills',
@@ -481,19 +485,27 @@
   const COLOR_LABEL = I18N.zh.colors;
   const BRUSH_LABEL = I18N.zh.brushes;
 
-  // Soft, reading-friendly pastel watercolor ink (low edge-to-center contrast, zero harsh blobs!)
+  // Textbook Watercolor Highlighter ink (paired with same-hue foreground text via Custom Highlight API)
   const WATERCOLOR_INK = {
     light: {
-      amber: { edge: 'rgba(252, 206, 76, 0.32)', mid: 'rgba(253, 222, 118, 0.24)', core: 'rgba(254, 228, 134, 0.21)' },
-      sage: { edge: 'rgba(92, 212, 162, 0.28)', mid: 'rgba(124, 226, 184, 0.21)', core: 'rgba(138, 232, 192, 0.18)' },
-      cobalt: { edge: 'rgba(114, 174, 252, 0.27)', mid: 'rgba(144, 194, 255, 0.20)', core: 'rgba(156, 202, 255, 0.17)' },
-      coral: { edge: 'rgba(248, 132, 156, 0.27)', mid: 'rgba(252, 158, 178, 0.20)', core: 'rgba(253, 170, 188, 0.17)' },
+      amber: { edge: 'rgba(253, 230, 138, 0.78)', mid: 'rgba(253, 230, 138, 0.72)', core: 'rgba(253, 230, 138, 0.68)' },
+      sage: { edge: 'rgba(167, 243, 208, 0.74)', mid: 'rgba(167, 243, 208, 0.68)', core: 'rgba(167, 243, 208, 0.64)' },
+      cobalt: { edge: 'rgba(186, 230, 253, 0.78)', mid: 'rgba(186, 230, 253, 0.72)', core: 'rgba(186, 230, 253, 0.68)' },
+      coral: { edge: 'rgba(254, 205, 211, 0.80)', mid: 'rgba(254, 205, 211, 0.74)', core: 'rgba(254, 205, 211, 0.70)' },
+      violet: { edge: 'rgba(221, 214, 254, 0.78)', mid: 'rgba(221, 214, 254, 0.72)', core: 'rgba(221, 214, 254, 0.68)' },
+      orange: { edge: 'rgba(254, 215, 170, 0.78)', mid: 'rgba(254, 215, 170, 0.72)', core: 'rgba(254, 215, 170, 0.68)' },
+      lime: { edge: 'rgba(217, 249, 157, 0.74)', mid: 'rgba(217, 249, 157, 0.68)', core: 'rgba(217, 249, 157, 0.64)' },
+      slate: { edge: 'rgba(226, 232, 240, 0.82)', mid: 'rgba(226, 232, 240, 0.76)', core: 'rgba(226, 232, 240, 0.72)' },
     },
     dark: {
-      amber: { edge: 'rgba(246, 194, 72, 0.26)', mid: 'rgba(246, 202, 92, 0.20)', core: 'rgba(248, 208, 106, 0.18)' },
-      sage: { edge: 'rgba(66, 208, 152, 0.25)', mid: 'rgba(84, 218, 166, 0.19)', core: 'rgba(96, 224, 174, 0.17)' },
-      cobalt: { edge: 'rgba(104, 168, 255, 0.26)', mid: 'rgba(122, 182, 255, 0.20)', core: 'rgba(134, 190, 255, 0.18)' },
-      coral: { edge: 'rgba(248, 118, 144, 0.26)', mid: 'rgba(252, 136, 160, 0.20)', core: 'rgba(253, 148, 170, 0.18)' },
+      amber: { edge: 'rgba(245, 180, 48, 0.30)', mid: 'rgba(245, 180, 48, 0.26)', core: 'rgba(245, 180, 48, 0.24)' },
+      sage: { edge: 'rgba(16, 185, 129, 0.30)', mid: 'rgba(16, 185, 129, 0.26)', core: 'rgba(16, 185, 129, 0.24)' },
+      cobalt: { edge: 'rgba(56, 189, 248, 0.30)', mid: 'rgba(56, 189, 248, 0.26)', core: 'rgba(56, 189, 248, 0.24)' },
+      coral: { edge: 'rgba(244, 63, 94, 0.31)', mid: 'rgba(244, 63, 94, 0.27)', core: 'rgba(244, 63, 94, 0.25)' },
+      violet: { edge: 'rgba(139, 92, 246, 0.32)', mid: 'rgba(139, 92, 246, 0.28)', core: 'rgba(139, 92, 246, 0.26)' },
+      orange: { edge: 'rgba(249, 115, 22, 0.31)', mid: 'rgba(249, 115, 22, 0.27)', core: 'rgba(249, 115, 22, 0.25)' },
+      lime: { edge: 'rgba(132, 204, 22, 0.29)', mid: 'rgba(132, 204, 22, 0.25)', core: 'rgba(132, 204, 22, 0.23)' },
+      slate: { edge: 'rgba(148, 163, 184, 0.30)', mid: 'rgba(148, 163, 184, 0.26)', core: 'rgba(148, 163, 184, 0.24)' },
     },
   };
 
@@ -1481,10 +1493,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.6.5', latestVersion: BOOT.version || '2.6.5', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.0', latestVersion: BOOT.version || '2.7.0', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.6.5' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.0' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -2037,8 +2049,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.6.5',
-      latestVersion: BOOT.version || '2.6.5',
+      currentVersion: BOOT.version || '2.7.0',
+      latestVersion: BOOT.version || '2.7.0',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2359,7 +2371,7 @@
     function clearHighlightBuckets() {
       lastAppliedHighlightSig = '';
       if (typeof CSS === 'undefined' || !CSS?.highlights?.delete) return;
-      for (const st of ['marker', 'underline', 'wavy']) {
+      for (const st of ['marker', 'watercolor', 'underline', 'wavy']) {
         for (const c of COLORS) CSS.highlights.delete(`${HL_PREFIX}${st}-${c.id}`);
       }
       // Clean legacy v1.5 bucket names too
@@ -2373,13 +2385,12 @@
       if (typeof CSS === 'undefined' || !CSS?.highlights || typeof Highlight === 'undefined') return;
       if (allResolvedEntries.length === 0 && lastAppliedHighlightSig === '') return;
       const buckets = {};
-      for (const st of ['marker', 'underline', 'wavy']) {
+      for (const st of ['marker', 'watercolor', 'underline', 'wavy']) {
         for (const c of COLORS) buckets[`${st}-${c.id}`] = [];
       }
       const sigParts = [];
       for (const item of allResolvedEntries) {
         const st = effectiveStyle(item.annotation);
-        if (st === 'watercolor') continue; // Rendered via per-pane clipped SVG paint layer!
         const col = COLOR_LABEL[item.annotation.color] ? item.annotation.color : 'amber';
         const key = `${st}-${col}`;
         if (buckets[key]) {
@@ -2816,11 +2827,11 @@
             const bowB = (((s >> 12) % 5) - 2) * 0.25;
 
             const x = r.left - 2.5;
-            const y = r.top + Math.max(0.5, r.height * 0.08);
+            const y = r.top + Math.max(1, r.height * 0.34);
             const w = r.width + 5;
-            const h = Math.max(12, r.height * 0.86);
-            const slant = Math.min(2.4, h * 0.12);
-            const tip = Math.min(3.5, h * 0.18);
+            const h = Math.max(8, r.height * 0.58);
+            const slant = Math.min(2.0, h * 0.14);
+            const tip = Math.min(3.0, h * 0.22);
 
             const d = [
               `M ${(x + slant + tip).toFixed(1)} ${(y + tiltL).toFixed(1)}`,
@@ -4803,7 +4814,7 @@
       showToast(tr().toastAppliedAll(brushLabel(targetStyle)));
     }
 
-    function buildBrushDropdown(currentStyle, { onPickCurrent, onPickDefault } = {}) {
+    function buildBrushDropdown(currentStyle, { onPickCurrent, onPickDefault, getColor } = {}) {
       let menuEl = null;
       const L = tr();
       const wrap = el('div', { class: 'ag-ann-brush-wrap' });
@@ -4834,6 +4845,7 @@
           return;
         }
         const M = tr();
+        const previewColor = (typeof getColor === 'function' ? getColor() : '') || settings.defaultColor || 'amber';
         const menu = el('div', { class: 'ag-ann-brush-menu', role: 'menu' });
 
         if (typeof onPickCurrent === 'function') {
@@ -4845,7 +4857,7 @@
               role: 'menuitemradio',
               'data-active': b.id === currentStyle ? '1' : '0',
             });
-            row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id }, brushLabel(b.id)));
+            row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id, 'data-color': previewColor }, brushLabel(b.id)));
             if (b.id === currentStyle) row.appendChild(svgIcon('check', 12));
             row.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -4865,7 +4877,7 @@
             role: 'menuitemradio',
             'data-active': b.id === settings.defaultStyle ? '1' : '0',
           });
-          row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id }, brushLabel(b.id)));
+          row.appendChild(el('span', { class: 'ag-ann-menu-preview', 'data-style': b.id, 'data-color': settings.defaultColor || 'amber' }, brushLabel(b.id)));
           if (b.id === settings.defaultStyle) row.appendChild(svgIcon('check', 12));
           row.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -4937,6 +4949,7 @@
       left.appendChild(swatches);
 
       const brushDd = buildBrushDropdown(chosenStyle, {
+        getColor: () => chosenColor,
         onPickCurrent: (st) => {
           chosenStyle = st;
           brushDd.setLabel(st);
@@ -5048,6 +5061,7 @@
 
       // Brush dropdown (▾) right inside the Popover header!
       const brushDd = buildBrushDropdown(curStyle, {
+        getColor: () => liveAnn.color,
         onPickCurrent: async (st) => {
           setCachedStyle(liveAnn.id, st);
           const res = await rpc.call('update', { conversationId: targetCid, annotationId: liveAnn.id, style: st });
@@ -5579,7 +5593,11 @@
           } catch {}
         }, 120);
       }
-      if (opts.noPopover) return true;
+      const shouldOpenPopover = !opts.noPopover && Boolean(opts.openPopover || opts.focusInput);
+      if (!shouldOpenPopover) {
+        closePopover();
+        return true;
+      }
       setTimeout(() => {
         try {
           const r = entry.range.getBoundingClientRect();
@@ -6083,12 +6101,12 @@
         });
         acts.appendChild(jmp);
 
-        const cmtQuick = el('button', { type: 'button', class: 'ag-ann-icon-btn', title: L.commentBtn });
+        const cmtQuick = el('button', { type: 'button', class: 'ag-ann-icon-btn', 'data-act': 'comment', title: L.commentBtn });
         cmtQuick.appendChild(svgIcon('comment', 13));
         cmtQuick.addEventListener('click', (ev) => {
           ev.stopPropagation();
           if (hubOpen) closeWideHub();
-          jumpToAnnotation(ann, { focusInput: true });
+          jumpToAnnotation(ann, { openPopover: true, focusInput: true });
         });
         acts.appendChild(cmtQuick);
       } else if (!isDeletedHost) {
@@ -6748,7 +6766,7 @@
       for (const b of BRUSH_STYLES) {
         const card = el('button', { type: 'button', class: 'ag-ann-brush-card' });
         const nameEl = el('span', { class: 'ag-ann-brush-card-name' }, brushLabel(b.id));
-        const sampleEl = el('span', { class: 'ag-ann-brush-sample', 'data-style': b.id }, L.sampleText);
+        const sampleEl = el('span', { class: 'ag-ann-brush-sample', 'data-style': b.id, 'data-color': settings.defaultColor || 'amber' }, L.sampleText);
         card.append(nameEl, sampleEl);
         card.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -6813,7 +6831,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.6.5'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.0'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -6853,7 +6871,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.6.5';
+              const ver = res.currentVersion || BOOT.version || '2.7.0';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -6966,6 +6984,7 @@
         card.setAttribute('data-active', settings.defaultStyle === bid ? '1' : '0');
         sc.setBrushNames[bid].textContent = brushLabel(bid);
         sc.setBrushSamples[bid].textContent = L.sampleText;
+        sc.setBrushSamples[bid].setAttribute('data-color', settings.defaultColor || 'amber');
       }
       sc.applyAllBtn.textContent = L.applyAllBtn(brushLabel(settings.defaultStyle));
       sc.applyAllBtn.disabled = annotations.length === 0;
@@ -6991,7 +7010,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.6.5';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.0';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -8435,7 +8454,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.6.5',
+      version: BOOT.version || '2.7.0',
       destroy,
       syncConversation,
       reanchorAll,

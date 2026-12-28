@@ -14,14 +14,22 @@
     --text-faint: var(--color-text-tertiary, #7c899b);
     --border: var(--color-border-primary, rgba(15, 23, 42, 0.11));
     --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
-    --amber: #d98a16;
-    --sage: #1a9464;
-    --cobalt: #2b6ee0;
-    --coral: #d43f5a;
-    --amber-soft: rgba(245, 178, 38, 0.16);
-    --sage-soft: rgba(34, 171, 118, 0.16);
-    --cobalt-soft: rgba(56, 130, 246, 0.15);
-    --coral-soft: rgba(232, 74, 102, 0.15);
+    --amber: #b45309;
+    --sage: #047857;
+    --cobalt: #0369a1;
+    --coral: #be123c;
+    --violet: #6d28d9;
+    --orange: #c2410c;
+    --lime: #4d7c0f;
+    --slate: #475569;
+    --amber-soft: rgba(253, 230, 138, 0.56);
+    --sage-soft: rgba(167, 243, 208, 0.54);
+    --cobalt-soft: rgba(186, 230, 253, 0.56);
+    --coral-soft: rgba(254, 205, 211, 0.58);
+    --violet-soft: rgba(221, 214, 254, 0.56);
+    --orange-soft: rgba(254, 215, 170, 0.56);
+    --lime-soft: rgba(217, 249, 157, 0.54);
+    --slate-soft: rgba(226, 232, 240, 0.64);
     --accent: #18181b;
     --accent-fg: #ffffff;
   }
@@ -33,10 +41,22 @@
     --text-muted: var(--color-text-secondary, #9ca3af);
     --text-faint: var(--color-text-tertiary, #6b7280);
     --border: var(--color-border-primary, rgba(255, 255, 255, 0.11));
-    --amber: #f3b23a;
-    --sage: #38c993;
-    --cobalt: #62a3ff;
-    --coral: #f56c85;
+    --amber: #fbbf24;
+    --sage: #34d399;
+    --cobalt: #38bdf8;
+    --coral: #fb7185;
+    --violet: #a78bfa;
+    --orange: #fb923c;
+    --lime: #a3e635;
+    --slate: #94a3b8;
+    --amber-soft: rgba(245, 180, 48, 0.22);
+    --sage-soft: rgba(16, 185, 129, 0.22);
+    --cobalt-soft: rgba(56, 189, 248, 0.22);
+    --coral-soft: rgba(244, 63, 94, 0.23);
+    --violet-soft: rgba(139, 92, 246, 0.24);
+    --orange-soft: rgba(249, 115, 22, 0.23);
+    --lime-soft: rgba(132, 204, 22, 0.21);
+    --slate-soft: rgba(148, 163, 184, 0.22);
     --accent: #f3f4f6;
     --accent-fg: #111827;
   }
@@ -232,6 +252,10 @@
   .dot[data-color="sage"] { background: var(--sage); }
   .dot[data-color="cobalt"] { background: var(--cobalt); }
   .dot[data-color="coral"] { background: var(--coral); }
+  .dot[data-color="violet"] { background: var(--violet); }
+  .dot[data-color="orange"] { background: var(--orange); }
+  .dot[data-color="lime"] { background: var(--lime); }
+  .dot[data-color="slate"] { background: var(--slate); }
   .search {
     flex: 1;
     min-width: 160px;
@@ -350,6 +374,10 @@
   .card[data-color="sage"] { border-left-color: var(--sage); }
   .card[data-color="cobalt"] { border-left-color: var(--cobalt); }
   .card[data-color="coral"] { border-left-color: var(--coral); }
+  .card[data-color="violet"] { border-left-color: var(--violet); }
+  .card[data-color="orange"] { border-left-color: var(--orange); }
+  .card[data-color="lime"] { border-left-color: var(--lime); }
+  .card[data-color="slate"] { border-left-color: var(--slate); }
   .card[data-resolved="1"] { opacity: 0.62; }
   .card-session {
     display: flex;
@@ -510,6 +538,10 @@
           <button type="button" class="chip" data-color="sage"><span class="dot" data-color="sage"></span>确认</button>
           <button type="button" class="chip" data-color="cobalt"><span class="dot" data-color="cobalt"></span>待查</button>
           <button type="button" class="chip" data-color="coral"><span class="dot" data-color="coral"></span>问题</button>
+          <button type="button" class="chip" data-color="violet"><span class="dot" data-color="violet"></span>灵感</button>
+          <button type="button" class="chip" data-color="orange"><span class="dot" data-color="orange"></span>待办</button>
+          <button type="button" class="chip" data-color="lime"><span class="dot" data-color="lime"></span>思路</button>
+          <button type="button" class="chip" data-color="slate"><span class="dot" data-color="slate"></span>备注</button>
         </div>
         <input type="search" class="search" id="search-input" placeholder="搜索原文或评论…" />
       </div>
@@ -627,7 +659,7 @@ const applyHostFont = TV;
 
 const HUB_I18N = {
   zh: {
-    colors: { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题' },
+    colors: { amber: '重点', sage: '确认', cobalt: '待查', coral: '问题', violet: '灵感', orange: '待办', lime: '思路', slate: '备注' },
     loading: '正在加载…',
     langSwitch: 'EN',
     refresh: '刷新',
@@ -675,7 +707,7 @@ const HUB_I18N = {
     toastPurged: (c, n) => '已清空 ' + c + ' 个已删会话的 ' + n + ' 条残留',
   },
   en: {
-    colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue' },
+    colors: { amber: 'Key', sage: 'OK', cobalt: 'Check', coral: 'Issue', violet: 'Idea', orange: 'Todo', lime: 'Draft', slate: 'Note' },
     loading: 'Loading…',
     langSwitch: '中文',
     refresh: 'Refresh',
@@ -828,7 +860,7 @@ async function copyText(text) {
   }
 }
 
-const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.6.5' }, {});
+const app = new AppClass({ name: 'Chat Annotator Hub', version: '2.7.0' }, {});
 
 function applySnapshot(data) {
   if (!data || typeof data !== 'object') return;

@@ -2,6 +2,16 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## v2.7.0 — 8-Color Editorial Dual-Token Palette, Textbook Watercolor & Tinted Brushes, and Locate-Only List Jump
+
+### Palette, Brushes & Readability
+- **Expanded 4 → 8 Semantic Colors (`1`–`8`)**: Added **Violet (`Idea`)**, **Orange (`Todo`)**, **Lime (`Draft`)**, and **Slate (`Note`)** alongside **Amber (`Key`)**, **Sage (`OK`)**, **Cobalt (`Check`)**, and **Coral (`Issue`)** across in-chat highlights, Desktop Spotlight Pins, MCP tools, and the MCP App Hub.
+- **Editorial Dual-Token Harmony (Light & Dark)**: Paired soft translucent pastel backgrounds/strokes with deep same-hue foreground ink in Light mode, and translucent jewel washes with luminous pastel text in Dark mode — fixing dark-on-red readability and unifying text + stroke color across all 4 brushes (`Marker`, textbook lower-band `Watercolor` combining `::highlight()` text tint with the SVG wash, `Underline`, and `Wavy`).
+- **Dynamic Brush Previews & Responsive 8-Swatch Popover**: Updated brush dropdown samples to reflect the active `data-color`, tuned wavy underline offset to `3px`, and widened the popover header to `416px` with clean two-row wrapping so all 8 swatches, brush selector, and action buttons stay crisp without crowding.
+
+### Interaction Refinement
+- **Locate-Only Annotation List Click**: Clicking a note quote or `↑` button in the Notes drawer or Wide Overview (including cross-conversation jumps) now cleanly scrolls the passage to center and flashes the highlight without opening the detail popover (any stale popover closes automatically). Clicking the explicit comment icon (`💬`), clicking the highlight directly in chat, or clicking a margin badge still opens the inline edit/comment popover.
+
 ## v2.6.5 — Draggable 3-Edge Magnetic Notes Pill, Hover-Open Drag Bridge & Dynamic Find-Bar Auto-Dodge
 
 ### Interaction & Adaptive Layout

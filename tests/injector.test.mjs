@@ -14,8 +14,13 @@ test('client bundle compiles as valid JS with zero syntax errors and isolated na
   assert.ok(!bundle.includes('__agPrism'));
   assert.ok(!bundle.includes('ag-stream-f'));
   assert.ok(bundle.includes('ag-ann-hl-marker-amber'));
+  assert.ok(bundle.includes('ag-ann-hl-watercolor-amber'));
+  assert.ok(bundle.includes('ag-ann-hl-marker-violet'));
   assert.ok(bundle.includes('ag-ann-hl-underline-amber'));
+  assert.ok(bundle.includes('ag-ann-hl-underline-orange'));
   assert.ok(bundle.includes('ag-ann-hl-wavy-amber'));
+  assert.ok(bundle.includes('ag-ann-hl-wavy-lime'));
+  assert.ok(bundle.includes('ag-ann-hl-watercolor-slate'));
   assert.ok(bundle.includes('ag-chat-annotator-paint-layer'));
   assert.ok(bundle.includes('__agChatAnnotatorRpc'));
 });
