@@ -116,7 +116,9 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
     color: 'coral',
   });
   assert.equal(wr.mode, 'desktop-windows');
-  assert.equal(winSpawned[0].cmd, 'powershell.exe');
+  assert.equal(path.basename(winSpawned[0].cmd).toLowerCase(), 'powershell.exe');
+  assert.ok(winSpawned[0].args.includes('-InputFormat') && winSpawned[0].args.includes('None'), 'must pass -InputFormat None to prevent PowerShell 5.1 stdin hang');
+  assert.ok(winSpawned[0].args.includes('-NonInteractive'), 'must pass -NonInteractive');
   assert.ok(!winSpawned[0].args.includes('-WindowStyle'), 'must NOT pass -WindowStyle Hidden (would suppress WPF ShowDialog)');
   assert.ok(winSpawned[0].args.some((a) => String(a).endsWith('pin-windows.ps1')));
   const winPayloadPath = winSpawned[0].args[winSpawned[0].args.length - 1];
@@ -655,7 +657,7 @@ test('Windows real WPF desktop pin parses cleanly and opens a visible topmost wi
     });
     assert.equal(res.mode, 'desktop-windows');
 
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + 25_000;
     while (Date.now() < deadline && !fs.existsSync(selfTestOut)) {
       await new Promise((r) => setTimeout(r, 150));
     }

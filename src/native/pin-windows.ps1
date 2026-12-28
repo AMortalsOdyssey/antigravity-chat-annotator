@@ -10,6 +10,7 @@ param([string]$PayloadPath)
 if (-not $PayloadPath -or -not (Test-Path -LiteralPath $PayloadPath)) { exit 0 }
 
 $errorLogPath = ''
+$traceEnabled = $false
 $hb = $null
 
 function Write-PinError([string]$msg) {
@@ -27,6 +28,19 @@ function Write-PinError([string]$msg) {
   }
 }
 
+function Write-PinTrace([string]$stage) {
+  if (-not $traceEnabled -or -not $errorLogPath) { return }
+  $ts = [DateTime]::UtcNow.ToString('o')
+  $line = "[$ts] [chat-annotator] pin-windows trace: $stage"
+  try {
+    $dir = [System.IO.Path]::GetDirectoryName($errorLogPath)
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+      [void][System.IO.Directory]::CreateDirectory($dir)
+    }
+    [System.IO.File]::AppendAllText($errorLogPath, "$line`r`n", [System.Text.Encoding]::UTF8)
+  } catch {}
+}
+
 try {
   $raw = [System.IO.File]::ReadAllText($PayloadPath, [System.Text.Encoding]::UTF8)
   try { Remove-Item -LiteralPath $PayloadPath -Force -ErrorAction SilentlyContinue } catch {}
@@ -36,10 +50,15 @@ try {
   if ($p.PSObject.Properties.Name -contains 'errorLogPath' -and $p.errorLogPath) {
     $errorLogPath = [string]$p.errorLogPath
   }
+  if ($p.PSObject.Properties.Name -contains 'selfTestOut' -and $p.selfTestOut) {
+    $traceEnabled = $true
+  }
+  Write-PinTrace 'start'
 
   Add-Type -AssemblyName PresentationFramework
   Add-Type -AssemblyName PresentationCore
   Add-Type -AssemblyName WindowsBase
+  Write-PinTrace 'wpf_loaded'
 
   try {
     if (-not ('AgPinWin32' -as [type])) {
@@ -57,6 +76,7 @@ public static class AgPinWin32 {
 "@ -ErrorAction Stop
     }
   } catch {}
+  Write-PinTrace 'win32_ready'
 
   function New-Thickness([double]$l, [double]$t, [double]$r, [double]$b) {
     return New-Object System.Windows.Thickness($l, $t, $r, $b)
@@ -336,6 +356,7 @@ public static class AgPinWin32 {
 
   $outer.Child = $rootGrid
   $win.Content = $outer
+  Write-PinTrace 'ui_built'
 
   $win.Add_MouseEnter({ $bar.Visibility = [System.Windows.Visibility]::Visible; $btnCopy.Content = $lblCopy })
   $win.Add_MouseLeave({ $bar.Visibility = [System.Windows.Visibility]::Collapsed })
@@ -386,6 +407,7 @@ public static class AgPinWin32 {
 
   $win.Add_Closed({
     try { if ($hb) { $hb.Stop() } } catch {}
+    Write-PinTrace 'closed'
     [System.Windows.Threading.Dispatcher]::ExitAllFrames()
   })
 
@@ -402,31 +424,37 @@ public static class AgPinWin32 {
     $stTimer = New-Object System.Windows.Threading.DispatcherTimer
     $stTimer.Interval = [TimeSpan]::FromMilliseconds($selfTestMs)
     $stTimer.Add_Tick({
-      $stTimer.Stop()
-      $hwndCheck = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
-      $w32Vis = $false
-      if ($hwndCheck -ne [IntPtr]::Zero -and ('AgPinWin32' -as [type])) {
-        $w32Vis = [bool][AgPinWin32]::IsWindowVisible($hwndCheck)
+      try {
+        $stTimer.Stop()
+        $hwndCheck = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
+        $w32Vis = $false
+        if ($hwndCheck -ne [IntPtr]::Zero -and ('AgPinWin32' -as [type])) {
+          $w32Vis = [bool][AgPinWin32]::IsWindowVisible($hwndCheck)
+        }
+        $report = @{
+          isVisible = [bool]$win.IsVisible
+          win32Visible = $w32Vis
+          topmost = [bool]$win.Topmost
+          width = [Math]::Round($win.ActualWidth)
+          height = [Math]::Round($win.ActualHeight)
+          hasHwnd = ($hwndCheck -ne [IntPtr]::Zero)
+        } | ConvertTo-Json -Compress
+        $stDir = [System.IO.Path]::GetDirectoryName($selfTestOut)
+        if ($stDir -and -not (Test-Path -LiteralPath $stDir)) {
+          [void][System.IO.Directory]::CreateDirectory($stDir)
+        }
+        [System.IO.File]::WriteAllText($selfTestOut, $report, [System.Text.Encoding]::UTF8)
+        Write-PinTrace 'selftest_written'
+        $win.Close()
+      } catch {
+        Write-PinError "selftest tick: $($_.Exception.Message)"
+        try { $win.Close() } catch {}
       }
-      $report = @{
-        isVisible = [bool]$win.IsVisible
-        win32Visible = $w32Vis
-        topmost = [bool]$win.Topmost
-        width = [Math]::Round($win.ActualWidth)
-        height = [Math]::Round($win.ActualHeight)
-        hasHwnd = ($hwndCheck -ne [IntPtr]::Zero)
-      } | ConvertTo-Json -Compress
-      $stDir = [System.IO.Path]::GetDirectoryName($selfTestOut)
-      if ($stDir -and -not (Test-Path -LiteralPath $stDir)) {
-        [void][System.IO.Directory]::CreateDirectory($stDir)
-      }
-      [System.IO.File]::WriteAllText($selfTestOut, $report, [System.Text.Encoding]::UTF8)
-      $win.Close()
     })
     $stTimer.Start()
   }
 
-  # Bulletproof double-reveal: defeats one-shot STARTF_USESHOWWINDOW=SW_HIDE when spawned with windowsHide+detached
+  # Bulletproof double-reveal: defeats one-shot STARTF_USESHOWWINDOW=SW_HIDE when spawned with windowsHide
   $win.Show()
   $win.Visibility = [System.Windows.Visibility]::Collapsed
   $win.Visibility = [System.Windows.Visibility]::Visible
@@ -439,7 +467,9 @@ public static class AgPinWin32 {
   $win.Topmost = $false
   $win.Topmost = $true
   [void]$win.Activate()
+  Write-PinTrace 'shown'
 
+  Write-PinTrace 'dispatcher_enter'
   [System.Windows.Threading.Dispatcher]::Run()
 } catch {
   $lineNo = $_.InvocationInfo.ScriptLineNumber

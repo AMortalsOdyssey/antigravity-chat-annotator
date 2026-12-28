@@ -759,10 +759,10 @@ export function createDesktopPinManager({
       try {
         child = spawnImpl(
           psBin,
-          ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_PS1_PATH, payloadFile],
+          ['-STA', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_PS1_PATH, payloadFile],
           {
             stdio: 'ignore',
-            detached: true,
+            detached: false,
             windowsHide: true,
           }
         );
