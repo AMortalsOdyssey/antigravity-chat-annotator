@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | **简体中文**
 
+## v2.7.2 — 修复跨会话高亮跳转、点击抽屉移开不收起与 Windows PS 5.1 置顶
+
+### 问题修复
+- **修复跨 Session 高亮跳转失效（`src/client/annotator-client.js`）**：
+  - `navigateToConversation()` 改为优先点击侧栏行内部真正绑定 `ButtonLink.onActivate` 的 `<a href="/c/<cascadeId>">`，解决旧版仅点击无事件监听的外层 `div[data-testid="conversation-row-sidebar"]` 导致无响应的问题。
+  - 当侧栏虚拟滚动列表未挂载目标会话（或项目折叠）时，新增宿主 TanStack Router 兜底（`findHostRouter()` 按优先级逐个扫描候选 React fiber），并保留受协议保护的 HTTP/HTTPS `history.pushState` + `popstate` 回退。
+  - 修复目标会话命中本地缓存但正文仍在异步渲染时的 `pendingJump` 提前失败竞态与重锚节流问题，补齐切会话后 `140 / 420 / 950ms` 重试同步。
+- **修复点击「标记」后鼠标移开抽屉不收起（`src/client/annotator-client.js`）**：
+  - 点击「标记」按钮（含悬停展开拖拽桥上的轻点）统一保持 `drawerHoverMode = true` 移开自动收起，不再静默转为永久固定态；点击卡片跳转时也确保处于自动收起态。
+  - 补齐从悬浮按钮直接移出抽屉外自动收起、点击外部聊天区域立即收起、`window.blur` 自动收起、修复 `drawer.mouseleave` 误吞边缘移出，并在 `<select>` 筛选改选或鼠标移出后自动 blur 防锁死（完整保留搜索框 `<input>` 聚焦输入期间防误收）。
+- **合入 v2.7.1 后的 Windows PowerShell 5.1 桌面置顶修复（`src/native/pin-windows.ps1`、`src/desktop-pin.mjs`）**：
+  - 补充 `-InputFormat None -NonInteractive` 与 `CREATE_NO_WINDOW`，修复 PS 5.1 标签构造 bug、移除启动期 `csc.exe` 依赖并记录 stderr 日志。
+
 ## v2.7.1 — 修复 Windows 桌面置顶无反应（隐身启动）并稳定 macOS CI
 
 ### 问题修复

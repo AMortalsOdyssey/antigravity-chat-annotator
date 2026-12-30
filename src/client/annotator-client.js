@@ -44,7 +44,7 @@
       brushes: { marker: '背景色', watercolor: '水彩笔', underline: '下划线', wavy: '波浪线' },
       sampleText: '示例文字',
       fabLabel: '标记',
-      fabTitle: `悬停展开抽屉 · 按住拖动吸靠左/右/顶边 · 点击固定 (${K_ALTS}M)`,
+      fabTitle: `悬停或点击展开抽屉 · 移开自动收起 · 按住拖动吸靠左/右/顶边 (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `一键高亮（${c} · ${b}）`,
       quickMarkTitle: (c, b) => `一键高亮（${c} · ${b}）｜1~8 选色 · C 评论`,
       quickPinAria: '钉在桌面',
@@ -259,7 +259,7 @@
       brushes: { marker: 'Marker', watercolor: 'Watercolor', underline: 'Underline', wavy: 'Wavy' },
       sampleText: 'Sample',
       fabLabel: 'Notes',
-      fabTitle: `Hover to expand · Drag to dock left/right/top · Click to pin (${K_ALTS}M)`,
+      fabTitle: `Hover or click to expand · Auto-collapses on leave · Drag to dock (${K_ALTS}M)`,
       quickMarkAria: (c, b) => `Highlight (${c} · ${b})`,
       quickMarkTitle: (c, b) => `Highlight (${c} · ${b}) · 1-8 color · C comment`,
       quickPinAria: 'Pin to desktop',
@@ -1493,10 +1493,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.1', latestVersion: BOOT.version || '2.7.1', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.2', latestVersion: BOOT.version || '2.7.2', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.1' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.2' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -1984,10 +1984,24 @@
     let hubOpen = false;
     let pendingSelection = null;
     let pendingJump = null;
+    let crossConvSyncTimers = [];
     let activeJumpToken = 0;
     let jumpInFlight = false;
     const pendingMirrorKeys = new Set();
     const backfilledAnchorIds = new Set();
+
+    function clearPendingJump() {
+      if (pendingJump?.fallbackTimer) {
+        clearTimeout(pendingJump.fallbackTimer);
+      }
+      pendingJump = null;
+    }
+
+    function clearCrossConvSyncTimers() {
+      while (crossConvSyncTimers.length) {
+        clearTimeout(crossConvSyncTimers.pop());
+      }
+    }
 
     let styleEl = null;
     let portalEl = null;
@@ -2049,8 +2063,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.7.1',
-      latestVersion: BOOT.version || '2.7.1',
+      currentVersion: BOOT.version || '2.7.2',
+      latestVersion: BOOT.version || '2.7.2',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2480,11 +2494,18 @@
           if (allLive && pane.resolvedEntries.length === list.length) {
             paneHealthy = true;
           } else if (allLive && pane.lastFullReanchorTs) {
-            const elapsed = now - pane.lastFullReanchorTs;
-            const childCount = conv.childElementCount || 0;
-            const structureChanged = childCount !== (pane.lastChildCount ?? -1);
-            if (elapsed < 2500 || (!structureChanged && elapsed < 10000)) {
-              paneHealthy = true;
+            const isPendingTarget = Boolean(
+              pendingJump &&
+                pendingJump.conversationId === pane.conversationId &&
+                !pane.resolvedEntries.some((re) => re.annotation.id === pendingJump.annotation.id)
+            );
+            if (!isPendingTarget) {
+              const elapsed = now - pane.lastFullReanchorTs;
+              const childCount = conv.childElementCount || 0;
+              const structureChanged = childCount !== (pane.lastChildCount ?? -1);
+              if (elapsed < 2500 || (!structureChanged && elapsed < 10000)) {
+                paneHealthy = true;
+              }
             }
           }
         }
@@ -2530,18 +2551,66 @@
       scheduleBackfillTurnIndices(flat);
 
       if (pendingJump) {
-        if (Date.now() > pendingJump.expiresAt) {
-          pendingJump = null;
+        const pj = pendingJump;
+        if (Date.now() > pj.expiresAt) {
+          clearPendingJump();
         } else {
           const hit = allResolvedEntries.find(
-            (e) => e.conversationId === pendingJump.conversationId && e.annotation.id === pendingJump.annotation.id
+            (e) => e.conversationId === pj.conversationId && e.annotation.id === pj.annotation.id
           );
-          const mountedTargetPane = findPaneForConvId(pendingJump.conversationId);
-          if (hit || (mountedTargetPane && convAnnotationsById.has(pendingJump.conversationId))) {
-            const target = pendingJump.annotation;
-            const targetCid = pendingJump.conversationId;
-            pendingJump = null;
+          if (hit) {
+            const target = pj.annotation;
+            const targetCid = pj.conversationId;
+            clearPendingJump();
             jumpToAnnotation({ ...target, conversationId: targetCid });
+          } else {
+            const mountedTargetPane = findPaneForConvId(pj.conversationId);
+            if (mountedTargetPane && convAnnotationsById.has(pj.conversationId)) {
+              if (!pj.mountedAt) pj.mountedAt = Date.now();
+              const targetConvEl = mountedTargetPane.convEl;
+              const targetConvView = targetConvEl?.closest?.('[data-testid="conversation-view"]') || targetConvEl;
+              const hasRenderedText = (targetConvEl?.textContent || '').trim().length > 20;
+              const hasNavOrLoadOlder = Boolean(
+                targetConvView?.querySelector?.('[data-testid="conversation-navigator"], [data-testid="load-older-messages-button"]')
+              );
+              const elapsedMounted = Date.now() - pj.mountedAt;
+              if ((hasRenderedText || hasNavOrLoadOlder) && elapsedMounted >= 450) {
+                const target = pj.annotation;
+                const targetCid = pj.conversationId;
+                clearPendingJump();
+                jumpToAnnotation({ ...target, conversationId: targetCid });
+              } else if (!pj.fallbackTimer) {
+                const schedulePjFallback = (delayMs) => {
+                  if (destroyed || pendingJump !== pj) return;
+                  pj.fallbackTimer = setTimeout(() => {
+                    pj.fallbackTimer = null;
+                    if (destroyed || pendingJump !== pj) return;
+                    if (Date.now() > pj.expiresAt) {
+                      clearPendingJump();
+                      return;
+                    }
+                    reanchorAll(true);
+                    if (pendingJump !== pj) return;
+                    const pNow = findPaneForConvId(pj.conversationId);
+                    const cEl = pNow?.convEl;
+                    const cView = cEl?.closest?.('[data-testid="conversation-view"]') || cEl;
+                    const readyText = (cEl?.textContent || '').trim().length > 20;
+                    const readyNav = Boolean(
+                      cView?.querySelector?.('[data-testid="conversation-navigator"], [data-testid="load-older-messages-button"]')
+                    );
+                    if (readyText || readyNav || Date.now() - pj.mountedAt >= 2400) {
+                      const target = pj.annotation;
+                      const targetCid = pj.conversationId;
+                      clearPendingJump();
+                      jumpToAnnotation({ ...target, conversationId: targetCid });
+                    } else {
+                      schedulePjFallback(500);
+                    }
+                  }, delayMs);
+                };
+                schedulePjFallback(hasRenderedText || hasNavOrLoadOlder ? Math.max(120, 480 - elapsedMounted) : 650);
+              }
+            }
           }
         }
       }
@@ -3657,8 +3726,14 @@
               disarmFabDragBridge();
             }
           }
-          if (drawerOpen && drawerHoverMode && !pointerInDrawer && !isPointInsideDrawer(ev.clientX, ev.clientY)) {
-            scheduleDrawerHoverClose();
+          if (drawerOpen && drawerHoverMode) {
+            const goingIntoDrawer =
+              (ev.relatedTarget && drawerEl?.contains?.(ev.relatedTarget)) ||
+              isPointInsideDrawer(ev.clientX, ev.clientY, 0);
+            if (!goingIntoDrawer) {
+              pointerInDrawer = false;
+              if (!isDrawerFormControlFocused()) scheduleDrawerHoverClose(240);
+            }
           }
         });
         fabEl.addEventListener('click', (ev) => {
@@ -3666,12 +3741,15 @@
           if (Date.now() < suppressFabClickUntil) return;
           clearDrawerHoverTimers();
           if (drawerOpen && drawerHoverMode) {
-            // Clicking FAB while hover-opened promotes smoothly to pinned open and unlocks header controls
-            drawerHoverMode = false;
+            // 悬停展开后轻点原位按钮：仅解除拖拽桥、释放头部控件，保持移开自动收起
             disarmFabDragBridge();
             return;
           }
-          toggleDrawer(!drawerOpen, { hover: false, suppressHoverMs: drawerOpen ? 550 : 0 });
+          if (drawerOpen) {
+            toggleDrawer(false, { suppressHoverMs: 550 });
+            return;
+          }
+          toggleDrawer(true, { hover: true, fromFabHover: false });
         });
         const grip = el('span', { class: 'ag-ann-fab-grip', 'aria-hidden': 'true' });
         grip.appendChild(svgIcon('grip', 11));
@@ -5803,6 +5881,45 @@
       }
     }
 
+    function findHostRouter() {
+      try {
+        const candidates = [
+          doc.querySelector('[data-testid="conversation-view"]'),
+          doc.querySelector('[data-testid="conversation-list-sidebar"]'),
+          doc.querySelector('.agy-shell'),
+          doc.querySelector('main'),
+          doc.body?.firstElementChild,
+        ].filter(Boolean);
+        const seen = new Set();
+        for (const start of candidates) {
+          if (seen.has(start)) continue;
+          seen.add(start);
+          const fk = Object.keys(start).find((k) => k.startsWith('__reactFiber'));
+          let f = fk ? start[fk] : null;
+          for (let d = 0; d < 320 && f; d++, f = f.return) {
+            const val = f.memoizedProps?.value;
+            if (val && typeof val === 'object' && typeof val.navigate === 'function' && val.routesByPath && val.history) {
+              return val;
+            }
+          }
+        }
+      } catch {}
+      return null;
+    }
+
+    function scheduleCrossConvSync(targetConvId) {
+      clearCrossConvSyncTimers();
+      for (const delay of [140, 420, 950]) {
+        const tid = setTimeout(() => {
+          crossConvSyncTimers = crossConvSyncTimers.filter((t) => t !== tid);
+          if (destroyed) return;
+          if (targetConvId && findPaneForConvId(targetConvId) && !pendingJump) return;
+          syncConversation(false);
+        }, delay);
+        crossConvSyncTimers.push(tid);
+      }
+    }
+
     function navigateToConversation(targetConvId, ann) {
       if (!targetConvId) return;
       const L = tr();
@@ -5817,30 +5934,64 @@
         if (ann) jumpToAnnotation({ ...ann, conversationId: targetConvId });
         return;
       }
+      clearPendingJump();
       if (ann) {
-        pendingJump = { conversationId: targetConvId, annotation: ann, expiresAt: Date.now() + 7000 };
+        pendingJump = {
+          conversationId: targetConvId,
+          annotation: ann,
+          expiresAt: Date.now() + 14_000,
+          mountedAt: 0,
+          fallbackTimer: null,
+        };
       }
       const escaped = String(targetConvId).replace(/"/g, '\\"');
       const row =
         doc.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${escaped}"]`) ||
+        doc.querySelector(`[data-sidebar-row-id="${escaped}"]`) ||
         doc.querySelector(`aside [data-cascade-id="${escaped}"]`);
-      if (row && typeof row.click === 'function') {
+      const directLink =
+        row?.querySelector?.(`a[href="/c/${escaped}"], a[href^="/c/${escaped}?"], a[href*="/c/"], a[href]`) ||
+        doc.querySelector(
+          `[data-testid="conversation-list-sidebar"] a[href="/c/${escaped}"], [data-testid="conversation-list-sidebar"] a[href^="/c/${escaped}?"]`
+        ) ||
+        doc.querySelector(`a[href="/c/${escaped}"], a[href^="/c/${escaped}?"]`);
+      const clickTarget = directLink || row;
+      if (clickTarget && typeof clickTarget.click === 'function') {
         closeWideHub();
-        row.click();
-        setTimeout(() => syncConversation(false), 180);
+        clickTarget.click();
+        scheduleCrossConvSync(targetConvId);
         return;
       }
-      if (/\/c\/[^/?#]+/.test(String(win.location?.pathname || '')) && typeof win.history?.pushState === 'function') {
+      const hostRouter = findHostRouter();
+      if (hostRouter && typeof hostRouter.navigate === 'function') {
+        try {
+          closeWideHub();
+          const hasParamRoute = Boolean(hostRouter.routesByPath?.['/c/$cascadeId']);
+          const navOpts = hasParamRoute
+            ? { to: '/c/$cascadeId', params: { cascadeId: targetConvId } }
+            : { to: `/c/${encodeURIComponent(targetConvId)}` };
+          Promise.resolve(hostRouter.navigate(navOpts)).catch(() => {});
+          scheduleCrossConvSync(targetConvId);
+          return;
+        } catch {}
+      }
+      const curPath = String(win.location?.pathname || '');
+      const isHttp = /^https?:$/i.test(String(win.location?.protocol || ''));
+      if (
+        isHttp &&
+        (/\/c\/[^/?#]+/.test(curPath) || curPath === '/' || /^\/(?:history|feeds|settings)(?:\/|$)/.test(curPath)) &&
+        typeof win.history?.pushState === 'function'
+      ) {
         try {
           closeWideHub();
           const nextPath = `/c/${encodeURIComponent(targetConvId)}`;
           win.history.pushState({ agAnnJump: 1 }, '', nextPath);
           win.dispatchEvent(new PopStateEvent('popstate'));
-          setTimeout(() => syncConversation(false), 200);
+          scheduleCrossConvSync(targetConvId);
           return;
         } catch {}
       }
-      pendingJump = null;
+      clearPendingJump();
       const title = ann?.conversationTitle || `${targetConvId.slice(0, 8)}`;
       if (ann?.hostStatus === 'archived' || ann?.convArchived) {
         showToast(L.toastConvArchived(title));
@@ -6061,6 +6212,7 @@
         ann.anchor.exact
       );
       quote.addEventListener('click', () => {
+        if (drawerOpen) drawerHoverMode = true;
         if (isLocal) {
           if (hubOpen) closeWideHub();
           jumpToAnnotation(ann);
@@ -6096,6 +6248,7 @@
         jmp.appendChild(svgIcon('jump', 14));
         jmp.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (drawerOpen) drawerHoverMode = true;
           if (hubOpen) closeWideHub();
           jumpToAnnotation(ann);
         });
@@ -6114,6 +6267,7 @@
         navBtn.appendChild(svgIcon('external', 13));
         navBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (drawerOpen) drawerHoverMode = true;
           navigateToConversation(targetCid, ann);
         });
         acts.appendChild(navBtn);
@@ -6414,6 +6568,17 @@
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     }
 
+    function blurDrawerSelectIfFocused() {
+      if (!drawerEl) return;
+      const ae = doc.activeElement;
+      if (!ae || !drawerEl.contains(ae)) return;
+      if (String(ae.tagName || '').toUpperCase() === 'SELECT') {
+        try {
+          ae.blur();
+        } catch {}
+      }
+    }
+
     function scheduleDrawerHoverClose(delayMs = 240) {
       if (!drawerOpen || !drawerHoverMode) return;
       clearDrawerHoverCloseTimer();
@@ -6453,10 +6618,14 @@
         if (!ev.relatedTarget || !fabEl?.contains?.(ev.relatedTarget)) {
           pointerInFab = false;
         }
+        if (ev.relatedTarget && !drawer.contains(ev.relatedTarget) && !fabEl?.contains?.(ev.relatedTarget)) {
+          blurDrawerSelectIfFocused();
+        }
         if (!drawerOpen || !drawerHoverMode) return;
-        if (pointerInFab || isDrawerFormControlFocused()) return;
+        if (pointerInFab) return;
         if (ev.relatedTarget && (drawer.contains(ev.relatedTarget) || fabEl?.contains?.(ev.relatedTarget))) return;
-        if (isPointInsideDrawer(ev.clientX, ev.clientY, 2)) return;
+        if (!ev.relatedTarget && isDrawerFormControlFocused() && isPointInsideDrawer(ev.clientX, ev.clientY, -2)) return;
+        if (isDrawerFormControlFocused()) return;
         scheduleDrawerHoverClose(240);
       });
       drawer.addEventListener('focusin', () => {
@@ -6472,6 +6641,7 @@
         }, 40);
       });
       drawer.addEventListener('click', (ev) => {
+        disarmFabDragBridge();
         if (clearMenuOpen && !ev.target?.closest?.('.ag-ann-clear-wrap')) {
           clearMenuOpen = false;
           updateClearMenuDom();
@@ -6834,7 +7004,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.1'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.2'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -6874,7 +7044,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.7.1';
+              const ver = res.currentVersion || BOOT.version || '2.7.2';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -7013,7 +7183,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.1';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.2';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -7105,6 +7275,7 @@
           projSel.addEventListener('change', () => {
             selectedProjectId = projSel.value;
             selectedConversationId = '';
+            try { projSel.blur(); } catch {}
             refreshDrawerScopedAsync();
           });
           s.selectRow.appendChild(projSel);
@@ -7129,6 +7300,7 @@
         }
         convSel.addEventListener('change', () => {
           selectedConversationId = convSel.value;
+          try { convSel.blur(); } catch {}
           refreshDrawerScopedAsync();
         });
         s.selectRow.appendChild(convSel);
@@ -7754,7 +7926,13 @@
       const mountedCids = Array.from(new Set(nextPanes.map((p) => p.conversationId).filter(Boolean)));
       const needsFetchCids = force
         ? mountedCids
-        : mountedCids.filter((cid) => !convAnnotationsById.has(cid));
+        : mountedCids.filter(
+            (cid) =>
+              !convAnnotationsById.has(cid) ||
+              (pendingJump &&
+                pendingJump.conversationId === cid &&
+                !getAnnotationsForConv(cid).some((a) => a.id === pendingJump.annotation.id))
+          );
 
       const domChanged =
         nextPanes.length !== visiblePanes.length ||
@@ -7858,7 +8036,7 @@
         if (!conv || paneObservers.has(conv)) continue;
         const obs = new MutationObserver((mutations) => {
           const hasAnyAnns = visiblePanes.some((p) => getAnnotationsForConv(p.conversationId).length > 0);
-          if (!hasAnyAnns) return;
+          if (!hasAnyAnns && !pendingJump) return;
           let hasExternal = false;
           for (let i = 0; i < mutations.length; i++) {
             if (!mutations[i].target?.closest?.(`#${PORTAL_ID}`)) {
@@ -8042,6 +8220,9 @@
           clearMenuOpen = false;
           updateClearMenuDom();
         }
+        if (drawerOpen) {
+          toggleDrawer(false, { suppressHoverMs: 350 });
+        }
       }, true);
 
       // Capture-phase passive snapshot BEFORE target native Quote onClick runs,
@@ -8161,16 +8342,19 @@
           }
         }
         // Safety net for hover-opened Drawer: collapse smoothly if fast mouse flick moved cursor outside drawer/FAB without firing mouseleave
-        if (drawerOpen && drawerHoverMode && !isDrawerFormControlFocused()) {
-          const inD = isPointInsideDrawer(ev.clientX, ev.clientY, 6);
-          const inF = isPointInsideEl(fabEl, ev.clientX, ev.clientY, 4);
+        if (drawerOpen && drawerHoverMode) {
+          const inD = isPointInsideDrawer(ev.clientX, ev.clientY, 4);
+          const inF = fabDragBridgeActive && isPointInsideEl(fabEl, ev.clientX, ev.clientY, 4);
           if (inD || inF) {
             pointerInDrawer = inD;
             clearDrawerHoverCloseTimer();
           } else {
-            pointerInDrawer = false;
-            pointerInFab = false;
-            if (!drawerHoverCloseTimer) scheduleDrawerHoverClose(240);
+            blurDrawerSelectIfFocused();
+            if (!isDrawerFormControlFocused()) {
+              pointerInDrawer = false;
+              pointerInFab = false;
+              if (!drawerHoverCloseTimer) scheduleDrawerHoverClose(240);
+            }
           }
         }
         // CRITICAL: Never clear quickDelEl while cursor is on/clicking × (even when ev.buttons === 1 during mouse press!)
@@ -8237,6 +8421,15 @@
         clearDrawerHoverOpenTimer();
         if (drawerOpen && drawerHoverMode && !isDrawerFormControlFocused()) {
           scheduleDrawerHoverClose(240);
+        }
+      });
+
+      listen(win, 'blur', () => {
+        pointerInFab = false;
+        pointerInDrawer = false;
+        clearDrawerHoverOpenTimer();
+        if (drawerOpen && drawerHoverMode && !isDrawerFormControlFocused()) {
+          scheduleDrawerHoverClose(180);
         }
       });
 
@@ -8404,6 +8597,8 @@
         try { inPagePins.pop()?.remove?.(); } catch {}
       }
       clearDrawerHoverTimers();
+      clearPendingJump();
+      clearCrossConvSyncTimers();
       if (drawerEl) drawerEl.remove();
       if (toastEl) toastEl.remove();
       if (paintLayerEl) paintLayerEl.remove();
@@ -8457,7 +8652,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.7.1',
+      version: BOOT.version || '2.7.2',
       destroy,
       syncConversation,
       reanchorAll,

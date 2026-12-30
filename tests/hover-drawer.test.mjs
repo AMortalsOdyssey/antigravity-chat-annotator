@@ -172,14 +172,58 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
     await wait(140);
     const closeAntiBounceOk = window.__agChatAnnotator.getState().drawerOpen === false;
 
-    // 7. Direct click on FAB opens in pinned mode (mouse leave does NOT auto-collapse)
+    // 7. Direct click on FAB opens in auto-collapse mode (drawerHoverMode === true) and collapses on leave
     fab.click();
     await wait(80);
-    const stPinned = window.__agChatAnnotator.getState();
-    const clickPinned = stPinned.drawerOpen === true && stPinned.drawerHoverMode === false;
+    const stClicked = window.__agChatAnnotator.getState();
+    const clickAutoCollapseMode = stClicked.drawerOpen === true && stClicked.drawerHoverMode === true;
     drawer.dispatchEvent(new MouseEvent('mouseleave', { clientX: dr.left - 140, clientY: dr.top + 50 }));
     await wait(340);
-    const pinnedSurvivedLeave = window.__agChatAnnotator.getState().drawerOpen === true;
+    const clickedCollapsedOnLeave = window.__agChatAnnotator.getState().drawerOpen === false;
+
+    // 8. Hover-open (drag bridge armed) + gentle click on FAB disarms bridge and still auto-collapses on leave
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: fr.left + 12, clientY: fr.top + 12 }));
+    await wait(130);
+    const bridgeWasArmed = window.__agChatAnnotator.getState().fabDragBridgeActive === true;
+    fab.click();
+    await wait(60);
+    const stAfterBridgeClick = window.__agChatAnnotator.getState();
+    const bridgeClickDisarmedAndAuto =
+      stAfterBridgeClick.drawerOpen === true &&
+      stAfterBridgeClick.fabDragBridgeActive === false &&
+      stAfterBridgeClick.drawerHoverMode === true;
+    drawer.dispatchEvent(new MouseEvent('mouseleave', { clientX: dr.left - 140, clientY: dr.top + 50 }));
+    await wait(340);
+    const bridgeClickCollapsedOnLeave = window.__agChatAnnotator.getState().drawerOpen === false;
+
+    // 9. Leaving FAB directly outside drawer (without entering drawer) collapses smoothly
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: fr.left + 12, clientY: fr.top + 12 }));
+    await wait(130);
+    fab.dispatchEvent(new MouseEvent('mouseleave', { clientX: dr.left - 140, clientY: fr.top + 12 }));
+    await wait(340);
+    const fabDirectLeaveCollapsed = window.__agChatAnnotator.getState().drawerOpen === false;
+
+    // 10. Clicking outside drawer (main chat area) collapses drawer immediately
+    fab.dispatchEvent(new MouseEvent('mouseenter', { clientX: fr.left + 12, clientY: fr.top + 12 }));
+    await wait(130);
+    document.querySelector('[data-testid="conversation-view"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300, clientY: 300 }));
+    await wait(60);
+    const outsideClickCollapsed = window.__agChatAnnotator.getState().drawerOpen === false;
+
+    // 11. Focusing <select> inside drawer does NOT permanently trap drawer open once mouse moves outside
+    fab.click();
+    await wait(80);
+    const scopeBtns = drawer.querySelectorAll('.ag-ann-scope-btn');
+    scopeBtns[1]?.click(); // Project scope shows <select>
+    await wait(140);
+    const selEl = drawer.querySelector('select.ag-ann-select');
+    selEl?.focus();
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 280, clientY: 280, bubbles: true }));
+    await wait(340);
+    const selectBlurredAndCollapsed =
+      Boolean(selEl) &&
+      document.activeElement !== selEl &&
+      window.__agChatAnnotator.getState().drawerOpen === false;
 
     const docOverflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
     document.getElementById('result').textContent = JSON.stringify({
@@ -197,8 +241,14 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
       collapsedOnLeave,
       settledAfterCollapse,
       closeAntiBounceOk,
-      clickPinned,
-      pinnedSurvivedLeave,
+      clickAutoCollapseMode,
+      clickedCollapsedOnLeave,
+      bridgeWasArmed,
+      bridgeClickDisarmedAndAuto,
+      bridgeClickCollapsedOnLeave,
+      fabDirectLeaveCollapsed,
+      outsideClickCollapsed,
+      selectBlurredAndCollapsed,
       docOverflowX,
       errors,
     });
@@ -235,8 +285,14 @@ test('Chromium E2E + visual QA: FAB hover-expand & leave-collapse Drawer with sm
   assert.equal(res.collapsedOnLeave, true, 'leaving drawer must smoothly collapse after grace');
   assert.equal(res.settledAfterCollapse, true, 'collapsed drawer must settle to zero-GPU backdrop-filter none');
   assert.equal(res.closeAntiBounceOk, true, 'clicking close button must suppress immediate FAB hover bounce-back');
-  assert.equal(res.clickPinned, true, 'clicking FAB must open in pinned mode');
-  assert.equal(res.pinnedSurvivedLeave, true, 'pinned drawer must stay open when cursor leaves');
+  assert.equal(res.clickAutoCollapseMode, true, 'clicking FAB must open in auto-collapse mode');
+  assert.equal(res.clickedCollapsedOnLeave, true, 'click-opened drawer must collapse when cursor leaves');
+  assert.equal(res.bridgeWasArmed, true, 'hover-open must arm drag bridge');
+  assert.equal(res.bridgeClickDisarmedAndAuto, true, 'clicking drag-bridge FAB must disarm bridge and stay in auto-collapse mode');
+  assert.equal(res.bridgeClickCollapsedOnLeave, true, 'drawer after drag-bridge click must collapse on leave');
+  assert.equal(res.fabDirectLeaveCollapsed, true, 'leaving FAB directly outside drawer must collapse drawer');
+  assert.equal(res.outsideClickCollapsed, true, 'clicking outside drawer must collapse drawer immediately');
+  assert.equal(res.selectBlurredAndCollapsed, true, 'moving mouse outside drawer must blur focused <select> and auto-collapse');
   assert.equal(res.docOverflowX, 0, 'zero horizontal overflow');
 
   // Light & Dark visual QA screenshots (hover-expanded drawer)

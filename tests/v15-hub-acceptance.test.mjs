@@ -212,6 +212,193 @@ test('v1.5.0 Plan A acceptance: Drawer current-conv P0, project/conv filters, Wi
   assert.equal(r2.docOverflowX, 0);
 });
 
+test('cross-session navigation: nested sidebar <a> link with cached async render & virtual-list TanStack Router fallback', async () => {
+  if (!CHROME) return;
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  const bundle = buildClientBundle();
+  const now = new Date().toISOString();
+  const seedDb = {
+    'conv-cur': {
+      conversationId: 'conv-cur',
+      conversationTitle: '当前会话',
+      projectId: 'proj-k',
+      projectName: 'kizuna',
+      updatedAt: now,
+      annotations: [
+        { id: 'a-cur', color: 'amber', anchor: { exact: '当前会话原文' }, comments: [], resolved: false, createdAt: now, updatedAt: now },
+      ],
+    },
+    'conv-link': {
+      conversationId: 'conv-link',
+      conversationTitle: 'AB 限流推进',
+      projectId: 'proj-k',
+      projectName: 'kizuna',
+      updatedAt: now,
+      annotations: [
+        { id: 'a-link', color: 'coral', anchor: { exact: 'r.refillBlocked 是内部自动熔断器' }, comments: [], resolved: false, createdAt: now, updatedAt: now },
+      ],
+    },
+    'conv-virtual': {
+      conversationId: 'conv-virtual',
+      conversationTitle: '虚拟滚动会话',
+      projectId: 'proj-k',
+      projectName: 'kizuna',
+      updatedAt: now,
+      annotations: [
+        { id: 'a-virt', color: 'cobalt', anchor: { exact: 'TanStack Router 兜底定位成功' }, comments: [], resolved: false, createdAt: now, updatedAt: now },
+      ],
+    },
+  };
+
+  function makeNavPage(mode) {
+    return `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>Cross-Session Nav E2E</title></head>
+<body>
+  <aside>
+    <div data-testid="conversation-list-sidebar">
+      <div data-testid="conversation-row-sidebar" data-cascade-id="conv-cur" data-selected="true">
+        <a href="/c/conv-cur" id="link-cur">当前会话</a>
+      </div>
+      ${
+        mode === 'nested-link'
+          ? `<div data-testid="conversation-row-sidebar" data-cascade-id="conv-link" data-selected="false">
+               <a href="/c/conv-link" id="link-target">AB 限流推进</a>
+             </div>`
+          : ''
+      }
+    </div>
+  </aside>
+  <main class="agy-shell">
+    <div data-testid="conversation-view" data-cascade-id="conv-cur" data-project-id="proj-k" data-project-name="kizuna">
+      <p id="msg">当前会话原文</p>
+    </div>
+  </main>
+  <pre id="result"></pre>
+  <script>
+    localStorage.clear();
+    localStorage.setItem('ag_chat_annotator_fallback_v1', ${JSON.stringify(JSON.stringify(seedDb))});
+
+    const cv = document.querySelector('[data-testid="conversation-view"]');
+    const msg = document.getElementById('msg');
+    window.__linkClicked = false;
+    window.__routerCalls = [];
+
+    const switchTo = (cid, bodyText, delayMs) => {
+      cv.setAttribute('data-cascade-id', cid);
+      msg.textContent = ''; // Initially empty while messages load asynchronously
+      setTimeout(() => {
+        msg.textContent = bodyText;
+      }, delayMs);
+    };
+
+    const linkTarget = document.getElementById('link-target');
+    if (linkTarget) {
+      // Simulate real Antigravity: outer div has NO click handler, only nested <a> navigates!
+      linkTarget.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        window.__linkClicked = true;
+        switchTo('conv-link', '说明：r.refillBlocked 是内部自动熔断器，用于保护限流器。', 320);
+      });
+    }
+
+    if (${JSON.stringify(mode)} === 'router') {
+      const mockRouter = {
+        routesByPath: { '/c/$cascadeId': {} },
+        history: {},
+        navigate: (opts) => {
+          window.__routerCalls.push(opts);
+          if (opts?.params?.cascadeId === 'conv-virtual') {
+            switchTo('conv-virtual', '验证：TanStack Router 兜底定位成功！', 220);
+          }
+          return Promise.resolve();
+        },
+      };
+      cv.__reactFiber$mock = {
+        memoizedProps: {},
+        return: {
+          memoizedProps: { value: mockRouter },
+          return: null,
+        },
+      };
+    }
+
+    ${bundle}
+
+    (async function run() {
+      const errors = [];
+      window.addEventListener('error', (e) => errors.push(String(e.message)));
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await wait(120);
+
+      // Warm cache for target conversation (mirrors real LRU cache where target was visited before)
+      window.__agChatAnnotator.toggleDrawer(true);
+      await wait(100);
+      const scopeBtns = document.querySelectorAll('.ag-ann-scope-btn');
+      scopeBtns[1]?.click(); // Project scope
+      await wait(140);
+
+      const targetText = ${JSON.stringify(mode)} === 'nested-link' ? 'AB 限流推进' : '虚拟滚动会话';
+      const targetCard = Array.from(document.querySelectorAll('.ag-ann-drawer .ag-ann-card')).find((c) =>
+        c.textContent.includes(targetText)
+      );
+      const hasCard = Boolean(targetCard);
+      targetCard?.querySelector('.ag-ann-card-quote')?.click();
+
+      // Wait past initial async empty-body window so pendingJump waits and flashes once content arrives
+      await wait(950);
+      const toastText = document.querySelector('.ag-ann-toast')?.textContent?.trim() || '';
+      const finalCid = window.__agChatAnnotator.getState().conversationId;
+      const flashed = Boolean(globalThis.CSS?.highlights?.has?.('ag-ann-hl-flash'));
+      const resolvedCount = window.__agChatAnnotator.getState().resolvedCount;
+
+      document.getElementById('result').textContent = JSON.stringify({
+        errors,
+        hasCard,
+        linkClicked: window.__linkClicked,
+        routerCalls: window.__routerCalls,
+        finalCid,
+        toastText,
+        flashed,
+        resolvedCount,
+      });
+    })();
+  </script>
+</body>
+</html>`;
+  }
+
+  // Case A: nested <a> link with delayed async body load
+  const pathA = path.join(SCRATCH, 'v272-cross-nav-link.html');
+  fs.writeFileSync(pathA, makeNavPage('nested-link'), 'utf8');
+  const dumpA = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1280,820', '--virtual-time-budget=6000', '--dump-dom', toFileUrl(pathA)]);
+  const mA = dumpA.stdout.match(/<pre id="result">([\s\S]*?)<\/pre>/);
+  assert.ok(mA, 'Case A result missing');
+  const rA = JSON.parse(mA[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  assert.deepEqual(rA.errors, []);
+  assert.equal(rA.hasCard, true);
+  assert.equal(rA.linkClicked, true, 'must click nested <a> link inside sidebar row');
+  assert.equal(rA.finalCid, 'conv-link', 'must switch to conv-link');
+  assert.equal(rA.resolvedCount, 1, 'must resolve annotation after async message render');
+  assert.equal(rA.flashed, true, 'must flash target highlight once async content renders');
+  assert.equal(rA.toastText, '', `must not prematurely show missing toast (got: ${rA.toastText})`);
+
+  // Case B: virtualized sidebar row missing -> TanStack Router fallback
+  const pathB = path.join(SCRATCH, 'v272-cross-nav-router.html');
+  fs.writeFileSync(pathB, makeNavPage('router'), 'utf8');
+  const dumpB = await runChrome(['--headless=new', '--no-sandbox', '--window-size=1280,820', '--virtual-time-budget=6000', '--dump-dom', toFileUrl(pathB)]);
+  const mB = dumpB.stdout.match(/<pre id="result">([\s\S]*?)<\/pre>/);
+  assert.ok(mB, 'Case B result missing');
+  const rB = JSON.parse(mB[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  assert.deepEqual(rB.errors, []);
+  assert.equal(rB.hasCard, true);
+  assert.deepEqual(rB.routerCalls, [{ to: '/c/$cascadeId', params: { cascadeId: 'conv-virtual' } }]);
+  assert.equal(rB.finalCid, 'conv-virtual', 'must switch to conv-virtual via router.navigate');
+  assert.equal(rB.resolvedCount, 1, 'must resolve annotation after router navigation');
+  assert.equal(rB.flashed, true, 'must flash target highlight after router navigation');
+  assert.equal(rB.toastText, '', `must not prematurely show missing toast (got: ${rB.toastText})`);
+});
+
 test('v1.5.0 Plan B acceptance: Official MCP App hub.html real postMessage handshake across 1440px global & 440px aux_pane', async () => {
   if (!CHROME) return;
   fs.mkdirSync(SCRATCH, { recursive: true });

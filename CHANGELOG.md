@@ -2,6 +2,19 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## v2.7.2 — Fix Cross-Session Jump Navigation, Click-Open Drawer Auto-Collapse & Windows PS 5.1 Pin
+
+### Bug Fixes
+- **Cross-Session Highlight Navigation (`src/client/annotator-client.js`)**:
+  - Updated `navigateToConversation()` to click the nested `<a href="/c/<cascadeId>">` inside sidebar rows (where Antigravity attaches its real `ButtonLink.onActivate` handler) instead of the inert outer `div[data-testid="conversation-row-sidebar"]`.
+  - Added a TanStack Router fallback (`findHostRouter()` scanning candidate React fiber roots in priority order) for virtualized/collapsed sidebar sessions not mounted in the DOM, plus a guarded HTTP/HTTPS `history.pushState` + `popstate` fallback.
+  - Fixed an async-render race on cached target sessions where `pendingJump` cleared and fired `toastNotVisible` before message text mounted; bypassed re-anchor throttling while targeting a pending jump and added scheduled post-switch sync retries (`140 / 420 / 950ms`).
+- **Drawer Auto-Collapse After Click / Leave (`src/client/annotator-client.js`)**:
+  - Clicking the **Notes** pill (including gentle clicks on the hover-open drag bridge) now keeps `drawerHoverMode = true` so moving the cursor away always collapses the drawer smoothly instead of silently locking it open; clicking card jumps also preserves auto-collapse mode.
+  - Fixed direct leaves from the pill outside the drawer, prevented `drawer.mouseleave` from swallowing edge exits, added instant collapse on outside `mousedown` and `window.blur`, and auto-blurred drawer `<select>` filters on change / outside pointer movement so they cannot trap the drawer open (while keeping search `<input>` focus guard intact).
+- **Windows PowerShell 5.1 Desktop Pin Fixes (`src/native/pin-windows.ps1`, `src/desktop-pin.mjs`, included from post-v2.7.1 commits)**:
+  - Passed `-InputFormat None -NonInteractive` with `CREATE_NO_WINDOW`, fixed the PS 5.1 label constructor bug, dropped startup `csc.exe` dependency, and logged stderr for easier diagnosis.
+
 ## v2.7.1 — Fix Invisible Windows WPF Desktop Pin & Stabilize macOS CI
 
 ### Bug Fixes
