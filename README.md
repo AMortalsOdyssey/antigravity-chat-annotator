@@ -11,6 +11,12 @@ A **zero-DOM-mutation highlighter, inline comment workbench, desktop spotlight p
 
 > **macOS / Windows / Linux** · **Built-in English & Chinese UI** · **Zero runtime dependencies** (pure Node.js ≥ 22 built-ins) · **Isolated user data** · **SHA-512 verified auto-updates**
 
+## Demo (24s Walkthrough)
+
+[![Watch 24s demo](assets/demo-preview.jpg)](https://github.com/AMortalsOdyssey/antigravity-chat-annotator/releases/download/v2.7.3/antigravity-chat-annotator-demo-en.mp4)
+
+[▶ Watch 24s HD Demo Video (MP4)](https://github.com/AMortalsOdyssey/antigravity-chat-annotator/releases/download/v2.7.3/antigravity-chat-annotator-demo-en.mp4)
+
 ## Quick Install
 
 Requirements: **Node.js ≥ 22.0.0** and **Antigravity** desktop app (macOS / Windows / Linux).
@@ -35,6 +41,8 @@ npx antigravity-chat-annotator uninstall
 After installation, enable **Chat Annotator** in Antigravity's **Plugins Manager** (already-enabled installs hot-reload automatically).
 
 ### Standalone Zero-Friction Onboarding (No Obsidian Prism Required)
+
+> **Transparency note**: Attaching over local CDP (`--remote-debugging-port=0`) grants broad local access to the running Antigravity app — review the source before enabling it, pass `install --no-launcher` to skip launcher/shortcut edits, and switch automatic updates to `Notify` or `Off` anytime in Settings.
 
 This plugin is **100% standalone with zero external dependencies**. Since Antigravity `v2.33.0`, local canvas plugins require Antigravity to launch with `--remote-debugging-port=0`. Chat Annotator handles this automatically (and coexists silently if you already use Obsidian Prism):
 

@@ -9,6 +9,12 @@
 
 面向开发者、产品、运营与研究者的 Antigravity 聊天画布**零 DOM 侵入高亮、行内评论、桌面聚焦置顶与跨项目总览工作台**（支持 **macOS / Windows / Linux**、全链路 **中英文双语**、零运行时外部依赖，纯 Node.js ≥ 22 内置模块）。
 
+## 演示视频（24s）
+
+[![观看 24s 演示视频](assets/demo-preview.jpg)](https://github.com/AMortalsOdyssey/antigravity-chat-annotator/releases/download/v2.7.3/antigravity-chat-annotator-demo-en.mp4)
+
+[▶ 播放 24s 高清演示视频（英文 · MP4）](https://github.com/AMortalsOdyssey/antigravity-chat-annotator/releases/download/v2.7.3/antigravity-chat-annotator-demo-en.mp4)
+
 ## 快速安装
 
 要求：**Node.js ≥ 22.0.0** 与已安装的 **Antigravity** 客户端（支持 macOS / Windows / Linux）。
@@ -33,6 +39,8 @@ npx antigravity-chat-annotator uninstall
 安装完成后，在 Antigravity 的 **Plugins Manager** 中启用 **Chat Annotator**（若已启用会自动热重载）。
 
 ### 独立零门槛冷启动（无需安装 Obsidian Prism）
+
+> **透明性说明**：通过本地 CDP（`--remote-debugging-port=0`）连接会授予对运行中 Antigravity 客户端的较宽本地访问权限——启用前建议审阅源码，传 `install --no-launcher` 可跳过启动器/快捷方式修改，自动更新可随时在设置中切为「仅通知（Notify）」或「关闭（Off）」。
 
 本插件**完全独立、零外部依赖**。自 Antigravity `v2.33.0` 起，官方客户端需要带 `--remote-debugging-port=0` 启动以开放本地画布桥接端口，插件内置了两层自动化引导（如本机已安装 Obsidian Prism 会自动静默共存、不重复弹窗）：
 
