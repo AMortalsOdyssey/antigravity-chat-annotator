@@ -14,8 +14,18 @@
   const BOOT = G.__agChatAnnotatorBoot || {};
   const STYLE_ID = 'ag-chat-annotator-css';
   const PORTAL_ID = 'ag-chat-annotator-portal';
+  const MARGIN_LAYER_ID = 'ag-chat-annotator-margin-layer';
   const PAINT_LAYER_ID = 'ag-chat-annotator-paint-layer';
+  const OWN_UI_SEL = `#${PORTAL_ID}, #${MARGIN_LAYER_ID}, #${PAINT_LAYER_ID}`;
   const BINDING_NAME = BOOT.bindingName || '__agChatAnnotatorRpc';
+
+  function isInsideOwnUi(rawNode) {
+    if (!rawNode) return false;
+    const node = rawNode.nodeType === 1 ? rawNode : rawNode.parentElement;
+    if (!node) return false;
+    if (node.id === PORTAL_ID || node.id === MARGIN_LAYER_ID || node.id === PAINT_LAYER_ID) return true;
+    return Boolean(node.closest?.(OWN_UI_SEL));
+  }
 
   const IS_MAC = /mac|iphone|ipad|ipod/i.test(
     String(win.navigator?.userAgentData?.platform || win.navigator?.platform || win.navigator?.userAgent || '')
@@ -550,7 +560,7 @@
       if (!rawNode || rawNode === win || rawNode === doc) continue;
       const node = rawNode.nodeType === 1 ? rawNode : rawNode.parentElement;
       if (!node || typeof node.closest !== 'function') continue;
-      if (node.id === PORTAL_ID || node.closest(`#${PORTAL_ID}`)) return '';
+      if (isInsideOwnUi(node)) return '';
 
       if (node.matches?.(NATIVE_QUOTE_BTN_SEL) || node.closest(NATIVE_QUOTE_BTN_SEL)) return 'quote';
       if (node.matches?.(NATIVE_SIDE_BTN_SEL) || node.closest(NATIVE_SIDE_BTN_SEL)) return 'side';
@@ -1493,10 +1503,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.2', latestVersion: BOOT.version || '2.7.2', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.3', latestVersion: BOOT.version || '2.7.3', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.2' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.3' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -2063,8 +2073,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.7.2',
-      latestVersion: BOOT.version || '2.7.2',
+      currentVersion: BOOT.version || '2.7.3',
+      latestVersion: BOOT.version || '2.7.3',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -2320,6 +2330,7 @@
         doc.documentElement.setAttribute('data-ag-ann-theme', mode);
       }
       if (portalEl && portalEl.getAttribute('data-theme') !== mode) portalEl.setAttribute('data-theme', mode);
+      if (marginLayerEl && marginLayerEl.getAttribute('data-theme') !== mode) marginLayerEl.setAttribute('data-theme', mode);
       if (paintLayerEl && paintLayerEl.getAttribute('data-theme') !== mode) paintLayerEl.setAttribute('data-theme', mode);
       if (changed) scheduleOverlays(false);
     }
@@ -2339,11 +2350,14 @@
       paintLayerEl = el('div', { id: PAINT_LAYER_ID, 'data-ag-ann-ignore': '1' });
       doc.body.appendChild(paintLayerEl);
 
+      const oldMargin = doc.getElementById(MARGIN_LAYER_ID);
+      if (oldMargin) oldMargin.remove();
+      marginLayerEl = el('div', { id: MARGIN_LAYER_ID, class: 'ag-ann-margin-layer', 'data-ag-ann-ignore': '1' });
+      doc.body.appendChild(marginLayerEl);
+
       const oldPortal = doc.getElementById(PORTAL_ID);
       if (oldPortal) oldPortal.remove();
       portalEl = el('div', { id: PORTAL_ID, 'data-ag-ann-ignore': '1' });
-      marginLayerEl = el('div', { class: 'ag-ann-margin-layer' });
-      portalEl.appendChild(marginLayerEl);
       doc.body.appendChild(portalEl);
       syncTheme();
     }
@@ -3343,7 +3357,7 @@
       let cur = seed?.nodeType === 1 ? seed : seed?.parentElement;
       let best = null;
       for (let depth = 0; cur && depth < 9 && cur !== doc.body && cur !== doc.documentElement; depth += 1, cur = cur.parentElement) {
-        if (cur.id === PORTAL_ID || cur.id === PAINT_LAYER_ID || cur.closest?.(`#${PORTAL_ID}`)) return null;
+        if (isInsideOwnUi(cur)) return null;
         if (cur.matches?.('[data-testid="agent-input-box"], [data-testid="composer-editor"], [data-testid="conversation-view"], [data-tiling-pane], [data-split-root], aside')) break;
         const r = cur.getBoundingClientRect?.();
         if (!r || r.width < 110 || r.height < 24) continue;
@@ -3385,7 +3399,7 @@
       try {
         const inputs = doc.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"])');
         for (const inp of inputs) {
-          if (inp.closest?.(`#${PORTAL_ID}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) continue;
+          if (inp.closest?.(`${OWN_UI_SEL}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) continue;
           const r = inp.getBoundingClientRect?.();
           if (!r || r.width < 30 || r.height < 14) continue;
           if (r.top >= bounds.paneTop - 16 && r.top <= bounds.paneTop + 200 && r.right > bounds.paneLeft + 40 && r.left < bounds.paneRight - 16) {
@@ -3396,7 +3410,7 @@
 
       let hit = null;
       for (const seed of seeds) {
-        if (!seed || seed.closest?.(`#${PORTAL_ID}`)) continue;
+        if (!seed || isInsideOwnUi(seed)) continue;
         const resolved = resolveFloatingBarContainer(seed, bounds);
         if (!resolved || seen.has(resolved.el)) continue;
         seen.add(resolved.el);
@@ -3925,7 +3939,7 @@
       } else {
         const allBlocks = Array.from(root.querySelectorAll?.(BLOCK_SEL) || []);
         for (const blk of allBlocks) {
-          if (blk.closest?.(`#${PORTAL_ID}`) || blk.closest?.(EDITABLE_SEL)) continue;
+          if (isInsideOwnUi(blk) || blk.closest?.(EDITABLE_SEL)) continue;
           try {
             if (typeof range.intersectsNode === 'function' && !range.intersectsNode(blk)) continue;
           } catch {
@@ -3943,7 +3957,7 @@
 
       if (candidateBlocks.length === 0) {
         const anc = range.commonAncestorContainer?.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer?.parentElement;
-        if (anc && root.contains(anc) && !anc.closest?.(`#${PORTAL_ID}`) && String(anc.textContent || '').length <= 600) {
+        if (anc && root.contains(anc) && !isInsideOwnUi(anc) && String(anc.textContent || '').length <= 600) {
           candidateBlocks.push(anc);
         } else {
           return [];
@@ -3958,7 +3972,7 @@
           acceptNode(n) {
             if (!n || !n.nodeValue) return 2;
             const pe = n.parentElement;
-            if (!pe || pe.closest?.(`#${PORTAL_ID}`) || pe.closest?.('script,style,noscript')) return 2;
+            if (!pe || isInsideOwnUi(pe) || pe.closest?.('script,style,noscript')) return 2;
             // For <li> containing nested sub-lists, stop before nested <ul>/<ol>
             if (tag === 'li') {
               const nestedList = pe.closest?.('ul,ol');
@@ -4528,7 +4542,7 @@
         }
         let external = false;
         for (let i = 0; i < mutations.length; i++) {
-          if (!mutations[i].target?.closest?.(`#${PORTAL_ID}`)) {
+          if (!isInsideOwnUi(mutations[i].target)) {
             external = true;
             break;
           }
@@ -7004,7 +7018,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.2'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.3'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -7044,7 +7058,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.7.2';
+              const ver = res.currentVersion || BOOT.version || '2.7.3';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -7183,7 +7197,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.2';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.3';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -7789,7 +7803,7 @@
 
       if (startEl.closest?.(EDITABLE_SEL) || endEl.closest?.(EDITABLE_SEL)) return null;
       if (startEl.closest?.(QUOTE_PILL_SEL) || endEl.closest?.(QUOTE_PILL_SEL)) return null;
-      if (startEl.closest?.(`#${PORTAL_ID}`) || endEl.closest?.(`#${PORTAL_ID}`)) return null;
+      if (isInsideOwnUi(startEl) || isInsideOwnUi(endEl)) return null;
 
       const anchor = Anchor.captureAnchorFromRange(range, pane.convEl);
       if (!anchor) return null;
@@ -8039,7 +8053,7 @@
           if (!hasAnyAnns && !pendingJump) return;
           let hasExternal = false;
           for (let i = 0; i < mutations.length; i++) {
-            if (!mutations[i].target?.closest?.(`#${PORTAL_ID}`)) {
+            if (!isInsideOwnUi(mutations[i].target)) {
               hasExternal = true;
               break;
             }
@@ -8121,7 +8135,7 @@
 
     function bindEvents() {
       listen(doc, 'mouseup', (ev) => {
-        if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        if (hubOpen || isInsideOwnUi(ev.target)) return;
         if (detectNativeSelectionAction(ev)) return;
         if (ev.target?.closest?.(QUOTE_PILL_SEL)) return;
         const pane = findPaneForNode(ev.target);
@@ -8162,7 +8176,7 @@
       });
 
       listen(doc, 'focusin', (ev) => {
-        if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        if (hubOpen || isInsideOwnUi(ev.target)) return;
         const pane = findPaneForNode(ev.target);
         if (pane) activatePane(pane);
       }, true);
@@ -8199,7 +8213,7 @@
         // Intercept our floating quick badges at window-capture BEFORE host's 16 capture listeners can collapse selection!
         if (handleQuickBadgeDown(ev)) return;
         if (onNativeActionEvent(ev)) return;
-        if (!ev.target?.closest?.(`#${PORTAL_ID}`)) {
+        if (!isInsideOwnUi(ev.target)) {
           const pane = findPaneForNode(ev.target);
           if (pane) activatePane(pane);
         }
@@ -8208,7 +8222,7 @@
       listen(win, 'mousedown', (ev) => {
         if (handleQuickBadgeDown(ev)) return;
         if (onNativeActionEvent(ev)) return;
-        if (ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        if (isInsideOwnUi(ev.target)) return;
         const pane = findPaneForNode(ev.target);
         if (pane) activatePane(pane);
         clearHoverFocus();
@@ -8228,7 +8242,7 @@
       // Capture-phase passive snapshot BEFORE target native Quote onClick runs,
       // so both synchronous AND async native Quote scrolls are accurately detected and NEVER overridden!
       listen(win, 'click', (ev) => {
-        if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        if (hubOpen || isInsideOwnUi(ev.target)) return;
         if (onNativeActionEvent(ev)) return;
         const quotePill = findClickedQuotePill(ev.target);
         if (quotePill) {
@@ -8296,19 +8310,19 @@
       listen(doc, 'focusin', (ev) => {
         const tgt = ev.target;
         if (!tgt || tgt.tagName !== 'INPUT') return;
-        if (tgt.closest?.(`#${PORTAL_ID}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) return;
+        if (tgt.closest?.(`${OWN_UI_SEL}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) return;
         scheduleFabDodgeCheck();
       }, true);
       listen(doc, 'focusout', (ev) => {
         const tgt = ev.target;
         if (!tgt || tgt.tagName !== 'INPUT') return;
-        if (tgt.closest?.(`#${PORTAL_ID}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) return;
+        if (tgt.closest?.(`${OWN_UI_SEL}, [data-testid="agent-input-box"], [data-testid="composer-editor"], aside`)) return;
         scheduleFabDodgeCheck();
       }, true);
 
       listen(doc, 'click', (ev) => {
         if (activeObstructionEl) scheduleFabDodgeCheck();
-        if (hubOpen || ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        if (hubOpen || isInsideOwnUi(ev.target)) return;
         if (detectNativeSelectionAction(ev)) return;
         if (findClickedQuotePill(ev.target)) return;
 
@@ -8363,7 +8377,7 @@
           if (activeHoverId || hoverTipEl) clearHoverFocus();
           return;
         }
-        if (ev.target?.closest?.(`#${PORTAL_ID}`)) return;
+        if (isInsideOwnUi(ev.target)) return;
         const hoveredPane = findPaneForNode(ev.target);
         if (!hoveredPane || !hoveredPane.convEl?.contains(ev.target) || (hoveredPane.resolvedEntries?.length || 0) === 0) {
           if (activeHoverId && !quickDelAutoTimer) scheduleClearHoverFocus(200);
@@ -8602,6 +8616,7 @@
       if (drawerEl) drawerEl.remove();
       if (toastEl) toastEl.remove();
       if (paintLayerEl) paintLayerEl.remove();
+      if (marginLayerEl) marginLayerEl.remove();
       if (portalEl) portalEl.remove();
       if (styleEl) styleEl.remove();
       clearHighlightBuckets();
@@ -8652,7 +8667,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.7.2',
+      version: BOOT.version || '2.7.3',
       destroy,
       syncConversation,
       reanchorAll,

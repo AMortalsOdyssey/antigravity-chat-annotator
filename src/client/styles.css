@@ -105,8 +105,9 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   text-decoration-thickness: 2px;
 }
 
-/* 2. Portal tokens (Light & Dark Liquid Glass) */
-#ag-chat-annotator-portal {
+/* 2. Portal & Canvas Margin Overlay tokens (Light & Dark Liquid Glass) */
+#ag-chat-annotator-portal,
+#ag-chat-annotator-margin-layer {
   --ann-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif);
   --ann-surface: rgba(255, 255, 255, 0.86);
   --ann-surface-solid: #ffffff;
@@ -149,23 +150,35 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 2147483000;
   font-family: var(--ann-font);
   color: var(--ann-text);
   -webkit-font-smoothing: antialiased;
   box-sizing: border-box;
 }
 
+#ag-chat-annotator-portal {
+  z-index: 2147483000;
+}
+
+#ag-chat-annotator-margin-layer {
+  z-index: 16;
+  overflow: hidden;
+}
+
 #ag-chat-annotator-portal button,
 #ag-chat-annotator-portal input,
 #ag-chat-annotator-portal textarea,
 #ag-chat-annotator-portal select,
-#ag-chat-annotator-portal [role="button"] {
+#ag-chat-annotator-portal [role="button"],
+#ag-chat-annotator-margin-layer button,
+#ag-chat-annotator-margin-layer [role="button"] {
   -webkit-app-region: no-drag;
 }
 
 #ag-chat-annotator-portal button,
-#ag-chat-annotator-portal [role="button"] {
+#ag-chat-annotator-portal [role="button"],
+#ag-chat-annotator-margin-layer button,
+#ag-chat-annotator-margin-layer [role="button"] {
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
@@ -174,11 +187,16 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 #ag-chat-annotator-portal button > *,
 #ag-chat-annotator-portal button svg,
 #ag-chat-annotator-portal [role="button"] > *,
-#ag-chat-annotator-portal [role="button"] svg {
+#ag-chat-annotator-portal [role="button"] svg,
+#ag-chat-annotator-margin-layer button > *,
+#ag-chat-annotator-margin-layer button svg,
+#ag-chat-annotator-margin-layer [role="button"] > *,
+#ag-chat-annotator-margin-layer [role="button"] svg {
   pointer-events: none;
 }
 
-#ag-chat-annotator-portal[data-theme="dark"] {
+#ag-chat-annotator-portal[data-theme="dark"],
+#ag-chat-annotator-margin-layer[data-theme="dark"] {
   --ann-surface: rgba(22, 24, 30, 0.86);
   --ann-surface-solid: #181a20;
   --ann-surface-subtle: rgba(255, 255, 255, 0.06);
@@ -220,7 +238,10 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 
 #ag-chat-annotator-portal *,
 #ag-chat-annotator-portal *::before,
-#ag-chat-annotator-portal *::after {
+#ag-chat-annotator-portal *::after,
+#ag-chat-annotator-margin-layer *,
+#ag-chat-annotator-margin-layer *::before,
+#ag-chat-annotator-margin-layer *::after {
   box-sizing: border-box;
 }
 
@@ -236,7 +257,7 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
 #ag-chat-annotator-paint-layer {
   position: fixed;
   pointer-events: none;
-  z-index: 9979;
+  z-index: 15;
   overflow: hidden;
   mix-blend-mode: multiply;
 }
@@ -340,12 +361,13 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 9981;
+  z-index: 16;
   overflow: hidden;
 }
 
 .ag-ann-margin-badge {
   position: fixed;
+  z-index: 2;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
@@ -1671,7 +1693,7 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   background: var(--ann-amber);
   opacity: 0.88;
   box-shadow: 0 0 0 1px var(--ann-surface-solid);
-  z-index: 2147483001;
+  z-index: 1;
 }
 .ag-ann-nav-dot[data-kind="group"] {
   width: 2.5px;

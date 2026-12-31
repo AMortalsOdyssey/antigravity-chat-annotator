@@ -666,3 +666,168 @@ test('Chromium E2E + visual QA: long paginated conversation auto-load jump, clos
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('layering regression: nav dots, margin badges & watercolor paint stay strictly under fullscreen table/chart modals (z-index 5000)', async (t) => {
+  const chrome = findChromeBinary();
+  if (!chrome) {
+    t.skip('Chrome/Chromium binary not available');
+    return;
+  }
+
+  const bundle = buildClientBundle();
+  const tmpDir = mkTmp('chat-ann-zindex-e2e-');
+  const now = new Date().toISOString();
+  const seedDb = {
+    'conv-z1': {
+      conversationId: 'conv-z1',
+      conversationTitle: '层叠验收会话',
+      projectId: 'proj-z',
+      projectName: 'kizuna',
+      archived: false,
+      hostStatus: 'active',
+      updatedAt: now,
+      annotations: [
+        {
+          id: 'ann_z1',
+          color: 'coral',
+          style: 'watercolor',
+          anchor: {
+            exact: '被全屏图表弹窗盖住的带评论高亮文本',
+            turnIndex: 0,
+            stepIndex: 1,
+            turnTotal: 1,
+          },
+          comments: [{ id: 'c_z1', body: '验证正常态可点、弹窗态被盖住', author: 'user', createdAt: now }],
+          resolved: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    },
+  };
+
+  const html = `<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #14161c; color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+  [data-testid="conversation-view"] { position: relative; z-index: 1; isolation: isolate; width: 100vw; height: 100vh; display: flex; }
+  [data-testid="conversation-navigator"] { position: absolute; left: 0; top: 0; bottom: 0; width: 28px; z-index: 10; display: flex; flex-direction: column; align-items: center; padding-top: 120px; }
+  [data-testid="conversation-navigator-turn"] { width: 16px; height: 16px; border: none; background: #64748b; border-radius: 50%; }
+  [data-testid="autoscroll-viewport"] { flex: 1; padding: 110px 80px; }
+</style>
+</head>
+<body class="dark">
+  <div data-testid="conversation-view" data-cascade-id="conv-z1">
+    <nav data-testid="conversation-navigator">
+      <button type="button" data-testid="conversation-navigator-turn" data-turn-index="0" aria-label="Turn 1 of 1"></button>
+    </nav>
+    <div data-testid="autoscroll-viewport">
+      <p>前导文字：被全屏图表弹窗盖住的带评论高亮文本，结束。</p>
+    </div>
+  </div>
+  <pre id="result"></pre>
+  <script>
+    localStorage.clear();
+    localStorage.setItem('ag_chat_annotator_fallback_v1', ${JSON.stringify(JSON.stringify(seedDb))});
+    ${bundle}
+    (async function run() {
+      const errors = [];
+      window.addEventListener('error', (e) => errors.push(String(e.message)));
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await wait(240);
+
+      const portal = document.getElementById('ag-chat-annotator-portal');
+      const marginLayer = document.getElementById('ag-chat-annotator-margin-layer');
+      const paintLayer = document.getElementById('ag-chat-annotator-paint-layer');
+      const navDot = document.querySelector('.ag-ann-nav-dot');
+      const badge = document.querySelector('.ag-ann-margin-badge');
+
+      const marginDirectBody = marginLayer?.parentElement === document.body;
+      const marginNotInPortal = Boolean(portal && marginLayer && !portal.contains(marginLayer));
+      const marginTheme = marginLayer?.getAttribute('data-theme') || '';
+      const marginZ = Number(getComputedStyle(marginLayer).zIndex);
+      const paintZ = Number(getComputedStyle(paintLayer).zIndex);
+      const navDotZ = Number(getComputedStyle(navDot).zIndex);
+
+      const badgeRect = badge.getBoundingClientRect();
+      const dotRect = navDot.getBoundingClientRect();
+      const badgeCenterHit = document.elementFromPoint(badgeRect.left + badgeRect.width / 2, badgeRect.top + badgeRect.height / 2);
+      const badgeHitOk = badgeCenterHit === badge || badge.contains(badgeCenterHit);
+
+      // Clicking badge in normal reading view opens popover (must not be misclassified as outside click!)
+      badge.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: badgeRect.left + 6, clientY: badgeRect.top + 6 }));
+      badge.click();
+      await wait(120);
+      const popoverOpened = Boolean(document.querySelector('.ag-ann-popover'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(80);
+
+      // Mount fullscreen Antigravity table/chart modal at z-index: 5000 covering nav dot & badge
+      const backdrop = document.createElement('div');
+      backdrop.setAttribute('data-testid', 'modal-backdrop');
+      backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5000;';
+      const modalWrap = document.createElement('div');
+      modalWrap.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:5000;';
+      const modal = document.createElement('div');
+      modal.setAttribute('data-testid', 'markdown-table-modal');
+      modal.setAttribute('role', 'dialog');
+      modal.style.cssText = 'width:100vw;height:100vh;background:#fff;color:#111;';
+      modal.textContent = 'Fullscreen table/chart modal';
+      modalWrap.appendChild(modal);
+      document.body.appendChild(backdrop);
+      document.body.appendChild(modalWrap);
+      await wait(60);
+
+      const modalZ = Number(getComputedStyle(modalWrap).zIndex);
+      const hitAtDotUnderModal = document.elementFromPoint(dotRect.left + 2, dotRect.top + 2);
+      const hitAtBadgeUnderModal = document.elementFromPoint(badgeRect.left + badgeRect.width / 2, badgeRect.top + badgeRect.height / 2);
+
+      document.getElementById('result').textContent = JSON.stringify({
+        errors,
+        marginDirectBody,
+        marginNotInPortal,
+        marginTheme,
+        marginZ,
+        paintZ,
+        navDotZ,
+        modalZ,
+        badgeHitOk,
+        popoverOpened,
+        dotCoveredByModal: Boolean(hitAtDotUnderModal && (hitAtDotUnderModal === modal || modal.contains(hitAtDotUnderModal))),
+        badgeCoveredByModal: Boolean(hitAtBadgeUnderModal && (hitAtBadgeUnderModal === modal || modal.contains(hitAtBadgeUnderModal))),
+      });
+    })();
+  </script>
+</body>
+</html>`;
+
+  try {
+    const htmlPath = path.join(tmpDir, 'zindex-harness.html');
+    fs.writeFileSync(htmlPath, html, 'utf8');
+    const domOut = execFileSync(
+      chrome,
+      ['--headless=new', '--disable-gpu', '--no-sandbox', '--window-size=1280,820', '--virtual-time-budget=6000', '--dump-dom', `file://${htmlPath}`],
+      { encoding: 'utf8', timeout: 25_000, stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    const m = domOut.match(/<pre id="result">([\s\S]*?)<\/pre>/);
+    assert.ok(m?.[1], 'z-index regression harness must produce JSON result');
+    const res = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+
+    assert.deepEqual(res.errors, []);
+    assert.equal(res.marginDirectBody, true, '#ag-chat-annotator-margin-layer must be mounted directly on document.body');
+    assert.equal(res.marginNotInPortal, true, '#ag-chat-annotator-margin-layer must be decoupled from top-level portal');
+    assert.equal(res.marginTheme, 'dark', 'margin-layer must sync dark data-theme');
+    assert.equal(res.marginZ, 16, 'margin-layer z-index must sit at 16 (above nav z-10, below sidebar z-20 & modal z-5000)');
+    assert.equal(res.paintZ, 15, 'paint-layer z-index must sit at 15 (below margin-layer & modal z-5000)');
+    assert.equal(res.navDotZ, 1, 'nav-dot z-index must sit at 1 inside margin-layer');
+    assert.ok(res.modalZ > res.marginZ && res.modalZ > res.paintZ, 'fullscreen modal z-index must strictly exceed margin & paint layers');
+    assert.equal(res.badgeHitOk, true, 'margin badge must remain clickable in normal reading view');
+    assert.equal(res.popoverOpened, true, 'clicking margin badge must open detail popover');
+    assert.equal(res.dotCoveredByModal, true, 'nav dot must stay strictly underneath fullscreen modal');
+    assert.equal(res.badgeCoveredByModal, true, 'margin badge must stay strictly underneath fullscreen modal');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

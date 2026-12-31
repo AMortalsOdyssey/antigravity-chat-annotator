@@ -7,7 +7,7 @@
   const MAX_INDEX_CHARS = 1_500_000;
   const MAX_CANDIDATES = 64;
   const IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION']);
-  const IGNORED_IDS = new Set(['ag-chat-annotator-portal', 'ag-chat-annotator-paint-layer', 'ag-prism-overlay-portal']);
+  const IGNORED_IDS = new Set(['ag-chat-annotator-portal', 'ag-chat-annotator-paint-layer', 'ag-chat-annotator-margin-layer', 'ag-prism-overlay-portal']);
 
   function isIgnoredElement(el) {
     if (!el || el.nodeType !== 1) return false;

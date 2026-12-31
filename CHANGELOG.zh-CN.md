@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) | **简体中文**
 
+## v2.7.3 — 修复左侧导航红点、页边徽章与水彩层穿透全屏表格/图表弹窗
+
+### 问题修复
+- **画布装饰层解耦与层叠顺序修正（`src/client/styles.css`、`src/client/annotator-client.js`、`src/client/anchor-engine.js`）**：
+  - 将 `#ag-chat-annotator-margin-layer` 从顶层交互容器 `#ag-chat-annotator-portal`（`z-index: 2147483000`）解耦，改为直接挂载在 `document.body` 下并共享明暗双主题 CSS 变量、同步 `data-theme`。
+  - 下调画布装饰层级，使其在展开全屏表格/图表弹窗（`z-index: 5000`）、侧栏/顶栏/分屏线（`z-index: 20–50`）与宿主 Toast（`z-index: 7000`）时与原生导航黑点一致保持在下方：`#ag-chat-annotator-paint-layer`（`9979` → `15`）、`#ag-chat-annotator-margin-layer` / `.ag-ann-margin-layer`（`9981` → `16`）、`.ag-ann-nav-dot`（`2147483001` → `1`），并为 `.ag-ann-margin-badge` 设置 `z-index: 2`。
+  - 统一将插件自有 UI 守卫扩为 `isInsideOwnUi()`（覆盖 `portal`、`margin-layer` 与 `paint-layer`），并将 `ag-chat-annotator-margin-layer` 加入 `anchor-engine.js` 的 `IGNORED_IDS`，保证正常阅读态下点击右侧评论徽章不会误触发外部点击关闭。
+  - 在 `tests/onboarding-jump-session.test.mjs` 新增全屏表格/图表弹窗层叠 Chromium E2E 回归测试。
+
 ## v2.7.2 — 修复跨会话高亮跳转、点击抽屉移开不收起与 Windows PS 5.1 置顶
 
 ### 问题修复

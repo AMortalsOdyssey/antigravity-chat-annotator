@@ -2,6 +2,15 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## v2.7.3 — Keep Nav Dots, Margin Badges & Watercolor Layer Beneath Fullscreen Host Modals
+
+### Bug Fixes
+- **Canvas Overlay Stacking Order (`src/client/styles.css`, `src/client/annotator-client.js`, `src/client/anchor-engine.js`)**:
+  - Decoupled `#ag-chat-annotator-margin-layer` from the top-level interactive `#ag-chat-annotator-portal` (`z-index: 2147483000`) and mounted it directly on `document.body` while sharing light/dark CSS tokens and syncing `data-theme`.
+  - Lowered canvas decoration layers so they stay cleanly beneath fullscreen table/chart modals (`z-index: 5000`), sidebars/splitters (`z-index: 20–50`), and host toasts (`z-index: 7000`), matching the native navigator rail dots: `#ag-chat-annotator-paint-layer` (`9979` → `15`), `#ag-chat-annotator-margin-layer` / `.ag-ann-margin-layer` (`9981` → `16`), `.ag-ann-nav-dot` (`2147483001` → `1`), and `.ag-ann-margin-badge` (`z-index: 2`).
+  - Expanded internal UI guards to `isInsideOwnUi()` (covering `#ag-chat-annotator-portal`, `#ag-chat-annotator-margin-layer`, and `#ag-chat-annotator-paint-layer`) and added `ag-chat-annotator-margin-layer` to `anchor-engine.js` `IGNORED_IDS` so margin badges stay clickable without triggering outside-click dismissal.
+  - Added a Chromium E2E layering regression test in `tests/onboarding-jump-session.test.mjs`.
+
 ## v2.7.2 — Fix Cross-Session Jump Navigation, Click-Open Drawer Auto-Collapse & Windows PS 5.1 Pin
 
 ### Bug Fixes
