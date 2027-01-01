@@ -573,15 +573,15 @@ try {
         $dragBefore = $script:dragInitiatedCount
         $mouseDev = [System.Windows.Input.Mouse]::PrimaryDevice
         $bodyDown = New-Object System.Windows.Input.MouseButtonEventArgs($mouseDev, 0, [System.Windows.Input.MouseButton]::Left)
-        $bodyDown.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+        $bodyDown.RoutedEvent = [System.Windows.Input.Mouse]::PreviewMouseDownEvent
         $bodyTarget.RaiseEvent($bodyDown)
         $dragAfterBody = $script:dragInitiatedCount
         $btnDown = New-Object System.Windows.Input.MouseButtonEventArgs($mouseDev, 0, [System.Windows.Input.MouseButton]::Left)
-        $btnDown.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+        $btnDown.RoutedEvent = [System.Windows.Input.Mouse]::PreviewMouseDownEvent
         $btnClose.RaiseEvent($btnDown)
         $dragAfterBtn = $script:dragInitiatedCount
-        $dragBodyTriggered = ($dragAfterBody -eq ($dragBefore + 1))
-        $dragButtonIgnored = ($dragAfterBtn -eq $dragAfterBody)
+        $dragBodyTriggered = ($dragAfterBody -eq ($dragBefore + 1)) -and ([bool]$bodyDown.Handled)
+        $dragButtonIgnored = ($dragAfterBtn -eq $dragAfterBody) -and (-not [bool]$btnDown.Handled)
         $labelsOk = if ($isEn) {
           ($lblFocus -eq 'Focus' -and $lblClear -eq 'Original' -and $lblCopy -eq 'Copy' -and $lblCopied -eq 'Copied' -and $lblCopyImg -eq 'Copy Image')
         } else {
