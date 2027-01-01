@@ -1503,10 +1503,10 @@
           return { ...merged, _persisted: true };
         }
         if (action === 'getUpdateStatus' || action === 'checkUpdate') {
-          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.3', latestVersion: BOOT.version || '2.7.3', updateAvailable: false };
+          return { ok: true, status: 'unpublished', currentVersion: BOOT.version || '2.7.4', latestVersion: BOOT.version || '2.7.4', updateAvailable: false };
         }
         if (action === 'applyUpdate') {
-          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.3' };
+          return { ok: true, updated: false, status: 'preview', currentVersion: BOOT.version || '2.7.4' };
         }
         if (action === 'pinToDesktop') {
           return {
@@ -2073,8 +2073,8 @@
     let reanchorRuns = 0;
 
     let updateStatus = {
-      currentVersion: BOOT.version || '2.7.3',
-      latestVersion: BOOT.version || '2.7.3',
+      currentVersion: BOOT.version || '2.7.4',
+      latestVersion: BOOT.version || '2.7.4',
       status: 'idle',
       updateAvailable: false,
       message: '',
@@ -4159,9 +4159,11 @@
       }
 
       // Drag anywhere outside buttons
+      let scale = 1.0;
       let dragState = null;
       card.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0 || ev.target.closest('button')) return;
+        ev.preventDefault();
         ev.stopPropagation();
         const r = card.getBoundingClientRect();
         dragState = { sx: ev.clientX, sy: ev.clientY, ox: r.left, oy: r.top };
@@ -4169,16 +4171,21 @@
       });
       card.addEventListener('pointermove', (ev) => {
         if (!dragState) return;
-        const pos = clampPosition(dragState.ox + (ev.clientX - dragState.sx), dragState.oy + (ev.clientY - dragState.sy), card.offsetWidth || w, card.offsetHeight || 120);
+        const pos = clampPosition(
+          dragState.ox + (ev.clientX - dragState.sx),
+          dragState.oy + (ev.clientY - dragState.sy),
+          Math.round((card.offsetWidth || w) * scale),
+          Math.round((card.offsetHeight || 120) * scale)
+        );
         card.style.left = `${pos.left}px`;
         card.style.top = `${pos.top}px`;
       });
       const endDrag = () => { dragState = null; };
       card.addEventListener('pointerup', endDrag);
       card.addEventListener('pointercancel', endDrag);
+      card.addEventListener('lostpointercapture', endDrag);
 
       // Smooth eased wheel vector zoom on fallback card too
-      let scale = 1.0;
       card.style.transformOrigin = 'top left';
       card.style.transition = 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)';
       card.addEventListener('wheel', (ev) => {
@@ -7018,7 +7025,7 @@
       const updCard = el('div', { class: 'ag-ann-upd-card' });
       const updHead = el('div', { class: 'ag-ann-upd-head' });
       const updLabelEl = el('span', { class: 'ag-ann-set-label' }, L.setUpdLabel);
-      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.3'}`);
+      const updVerBadge = el('span', { class: 'ag-ann-upd-ver' }, `v${BOOT.version || '2.7.4'}`);
       updHead.append(updLabelEl, updVerBadge);
       const updDesc = el('div', { class: 'ag-ann-set-desc' }, L.updDescDefault);
       const updSeg = el('div', { class: 'ag-ann-seg3' });
@@ -7058,7 +7065,7 @@
             const res = await rpc.call('checkUpdate', { force: true });
             if (res && typeof res === 'object') {
               updateStatus = { ...updateStatus, ...res };
-              const ver = res.currentVersion || BOOT.version || '2.7.3';
+              const ver = res.currentVersion || BOOT.version || '2.7.4';
               if (res.updateAvailable && res.latestVersion) showToast(curL.updFound(res.latestVersion));
               else if (res.status === 'unpublished') showToast(curL.updUnpublished);
               else if (res.error) showToast(curL.updFailed(res.error));
@@ -7197,7 +7204,7 @@
       for (const [mid, btn] of Object.entries(sc.updModeBtns)) {
         btn.setAttribute('data-active', (settings.updateMode || 'auto') === mid ? '1' : '0');
       }
-      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.3';
+      const curVer = updateStatus.currentVersion || BOOT.version || '2.7.4';
       sc.updVerBadge.textContent = updateStatus.updateAvailable ? `v${curVer} → v${updateStatus.latestVersion}` : `v${curVer}`;
       if (updateStatus.status === 'applied' && updateStatus.latestVersion) {
         sc.updDesc.textContent = L.updApplied(updateStatus.latestVersion);
@@ -8667,7 +8674,7 @@
     syncConversation(true);
 
     return {
-      version: BOOT.version || '2.7.3',
+      version: BOOT.version || '2.7.4',
       destroy,
       syncConversation,
       reanchorAll,

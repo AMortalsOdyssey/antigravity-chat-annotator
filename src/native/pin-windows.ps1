@@ -125,6 +125,7 @@ try {
   $outer.BorderThickness = New-Thickness 1.5 1.5 1.5 1.5
   $outer.BorderBrush = $borderBrush
   $outer.Background = $bgBrush
+  $outer.Cursor = [System.Windows.Input.Cursors]::SizeAll
   $outer.LayoutTransform = $scaleTransform
   $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
   $shadow.BlurRadius = 18
@@ -134,6 +135,7 @@ try {
   Write-PinTrace 'brushes_ok'
 
   $rootGrid = New-Object System.Windows.Controls.Grid
+  $rootGrid.Background = [System.Windows.Media.Brushes]::Transparent
   $stack = New-Object System.Windows.Controls.StackPanel
   $stack.Orientation = [System.Windows.Controls.Orientation]::Vertical
 
@@ -145,6 +147,7 @@ try {
 
   $contentPanel = New-Object System.Windows.Controls.StackPanel
   $contentPanel.Margin = New-Thickness 20 16 20 16
+  $contentPanel.Background = [System.Windows.Media.Brushes]::Transparent
 
   $ctxElements = New-Object System.Collections.ArrayList
   $hitRuns = New-Object System.Collections.ArrayList
@@ -232,6 +235,8 @@ try {
 
   $scroll = New-Object System.Windows.Controls.ScrollViewer
   $scroll.MaxHeight = 520
+  $scroll.Focusable = $false
+  $scroll.Background = [System.Windows.Media.Brushes]::Transparent
   $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
   $scroll.HorizontalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Disabled
   $scroll.Content = $contentPanel
@@ -264,7 +269,8 @@ try {
   $bar.BorderBrush = $borderBrush
   $bar.Background = $bgBrush
   $bar.Padding = New-Thickness 4 2 4 2
-  $bar.Visibility = [System.Windows.Visibility]::Collapsed
+  $bar.Cursor = [System.Windows.Input.Cursors]::Arrow
+  $bar.Visibility = [System.Windows.Visibility]::Hidden
 
   $barPanel = New-Object System.Windows.Controls.StackPanel
   $barPanel.Orientation = [System.Windows.Controls.Orientation]::Horizontal
@@ -311,7 +317,7 @@ try {
 
   $copyImageBlock = {
     $prevVis = $bar.Visibility
-    $bar.Visibility = [System.Windows.Visibility]::Collapsed
+    $bar.Visibility = [System.Windows.Visibility]::Hidden
     $rootGrid.UpdateLayout()
     $wPx = [Math]::Max(1, [int][Math]::Ceiling($outer.ActualWidth * 2))
     $hPx = [Math]::Max(1, [int][Math]::Ceiling($outer.ActualHeight * 2))
@@ -346,12 +352,123 @@ try {
   $win.Content = $outer
   Write-PinTrace 'ui_built'
 
+  function Test-IsInteractiveSource($src) {
+    $cur = $src
+    while ($null -ne $cur) {
+      if (
+        $cur -is [System.Windows.Controls.Primitives.ButtonBase] -or
+        $cur -is [System.Windows.Controls.Primitives.ScrollBar] -or
+        $cur -is [System.Windows.Controls.Primitives.Thumb] -or
+        $cur -is [System.Windows.Controls.MenuItem]
+      ) {
+        return $true
+      }
+      if ($cur -is [System.Windows.Media.Visual] -or $cur -is [System.Windows.Media.Media3D.Visual3D]) {
+        $cur = [System.Windows.Media.VisualTreeHelper]::GetParent($cur)
+      } elseif ($cur -is [System.Windows.FrameworkContentElement]) {
+        $cur = $cur.Parent
+      } elseif ($cur -is [System.Windows.ContentElement]) {
+        $cur = [System.Windows.LogicalTreeHelper]::GetParent($cur)
+      } else {
+        break
+      }
+    }
+    return $false
+  }
+
+  $script:manualDragging = $false
+  $script:dragStartScreenX = 0.0
+  $script:dragStartScreenY = 0.0
+  $script:dragStartLeft = 0.0
+  $script:dragStartTop = 0.0
+  $script:dragDpiScaleX = 1.0
+  $script:dragDpiScaleY = 1.0
+  $script:dragInitiatedCount = 0
+
+  function Get-DpiScaleFromDevice() {
+    try {
+      $ps = [System.Windows.PresentationSource]::FromVisual($win)
+      if ($null -ne $ps -and $null -ne $ps.CompositionTarget) {
+        $m = $ps.CompositionTarget.TransformFromDevice
+        return @{ x = [double]$m.M11; y = [double]$m.M22 }
+      }
+    } catch {}
+    return @{ x = 1.0; y = 1.0 }
+  }
+
+  function Start-ManualDrag($mouseEventArgs) {
+    $dpi = Get-DpiScaleFromDevice
+    $script:dragDpiScaleX = $dpi.x
+    $script:dragDpiScaleY = $dpi.y
+    $ptScreen = $win.PointToScreen($mouseEventArgs.GetPosition($win))
+    $script:dragStartScreenX = [double]$ptScreen.X
+    $script:dragStartScreenY = [double]$ptScreen.Y
+    $script:dragStartLeft = [double]$win.Left
+    $script:dragStartTop = [double]$win.Top
+    $script:manualDragging = $true
+    [void]$outer.CaptureMouse()
+  }
+
+  function Stop-ManualDrag() {
+    if (-not $script:manualDragging) { return }
+    $script:manualDragging = $false
+    try {
+      if ($outer.IsMouseCaptured) { $outer.ReleaseMouseCapture() }
+    } catch {}
+  }
+
   $win.Add_MouseEnter({ $bar.Visibility = [System.Windows.Visibility]::Visible; $btnCopy.Content = $lblCopy })
-  $win.Add_MouseLeave({ $bar.Visibility = [System.Windows.Visibility]::Collapsed })
-  $win.Add_MouseLeftButtonDown({
-    try { $win.DragMove() } catch {}
+  $win.Add_MouseLeave({ if (-not $script:manualDragging) { $bar.Visibility = [System.Windows.Visibility]::Hidden } })
+  $win.Add_PreviewMouseLeftButtonDown({
+    param($s, $e)
+    if ($e.ChangedButton -ne [System.Windows.Input.MouseButton]::Left) { return }
+    if (Test-IsInteractiveSource $e.OriginalSource) { return }
+    $script:dragInitiatedCount += 1
+    $e.Handled = $true
+    if ([System.Windows.Input.Mouse]::LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
+      try {
+        $win.DragMove()
+        return
+      } catch {
+        Write-PinError "dragmove fallback: $($_.Exception.Message)"
+      }
+      try {
+        Start-ManualDrag $e
+      } catch {
+        Write-PinError "manual drag failed: $($_.Exception.Message)"
+      }
+    }
   })
-  $win.Add_KeyDown({
+  $outer.Add_PreviewMouseMove({
+    param($s, $e)
+    if (-not $script:manualDragging) { return }
+    if ($e.LeftButton -ne [System.Windows.Input.MouseButtonState]::Pressed) {
+      Stop-ManualDrag
+      return
+    }
+    try {
+      $ptScreen = $win.PointToScreen($e.GetPosition($win))
+      $dx = ([double]$ptScreen.X - $script:dragStartScreenX) * $script:dragDpiScaleX
+      $dy = ([double]$ptScreen.Y - $script:dragStartScreenY) * $script:dragDpiScaleY
+      $win.Left = $script:dragStartLeft + $dx
+      $win.Top = $script:dragStartTop + $dy
+      $e.Handled = $true
+    } catch {
+      Write-PinError "manual drag move failed: $($_.Exception.Message)"
+      Stop-ManualDrag
+    }
+  })
+  $outer.Add_PreviewMouseLeftButtonUp({
+    param($s, $e)
+    if ($script:manualDragging) {
+      Stop-ManualDrag
+      $e.Handled = $true
+    }
+  })
+  $outer.Add_LostMouseCapture({
+    Stop-ManualDrag
+  })
+  $win.Add_PreviewKeyDown({
     param($s, $e)
     if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close() }
   })
@@ -417,16 +534,54 @@ try {
         Write-PinTrace 'selftest_tick'
         $hwndCheck = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
         $w32Vis = $false
+        $movedOk = $false
         if ($hwndCheck -ne [IntPtr]::Zero) {
           try {
             if (-not ('AgPin.U32' -as [type])) {
-              Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);' -Name U32 -Namespace AgPin -ErrorAction Stop | Out-Null
+              Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, [Out] int[] lpRect);' -Name U32 -Namespace AgPin -ErrorAction Stop | Out-Null
             }
             $w32Vis = [bool][AgPin.U32]::IsWindowVisible($hwndCheck)
+            $leftBefore = [double]$win.Left
+            $topBefore = [double]$win.Top
+            $rBefore = New-Object int[] 4
+            $rAfter = New-Object int[] 4
+            [void][AgPin.U32]::GetWindowRect($hwndCheck, $rBefore)
+            if ((-not [double]::IsNaN($leftBefore)) -and (-not [double]::IsNaN($topBefore))) {
+              $win.Left = $leftBefore + 48
+              $win.Top = $topBefore + 32
+              $win.UpdateLayout()
+              [void][AgPin.U32]::GetWindowRect($hwndCheck, $rAfter)
+              $movedOk = ($rAfter[0] -gt $rBefore[0]) -and ($rAfter[1] -gt $rBefore[1])
+            }
           } catch {
             Write-PinError "selftest win32 check: $($_.Exception.Message)"
           }
         }
+        $bodyTarget = $(if ($contentPanel.Children.Count -gt 0) { $contentPanel.Children[0] } else { $outer })
+        $bodyVisualDraggable = (-not (Test-IsInteractiveSource $bodyTarget))
+        $hitRunDraggable = $true
+        if ($hitRuns.Count -gt 0) {
+          try {
+            $hitRunDraggable = (-not (Test-IsInteractiveSource $hitRuns[0]))
+          } catch {
+            $hitRunDraggable = $false
+            Write-PinError "selftest hitRun check: $($_.Exception.Message)"
+          }
+        }
+        $bodyDraggable = $bodyVisualDraggable -and $hitRunDraggable
+        $buttonExcluded = (Test-IsInteractiveSource $btnClose) -and (Test-IsInteractiveSource $btnCopy)
+        $dragBefore = $script:dragInitiatedCount
+        $mouseDev = [System.Windows.Input.Mouse]::PrimaryDevice
+        $bodyDown = New-Object System.Windows.Input.MouseButtonEventArgs($mouseDev, 0, [System.Windows.Input.MouseButton]::Left)
+        $bodyDown.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+        $bodyTarget.RaiseEvent($bodyDown)
+        $dragAfterBody = $script:dragInitiatedCount
+        $btnDown = New-Object System.Windows.Input.MouseButtonEventArgs($mouseDev, 0, [System.Windows.Input.MouseButton]::Left)
+        $btnDown.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+        $btnClose.RaiseEvent($btnDown)
+        $dragAfterBtn = $script:dragInitiatedCount
+        $dragBodyTriggered = ($dragAfterBody -eq ($dragBefore + 1))
+        $dragButtonIgnored = ($dragAfterBtn -eq $dragAfterBody)
         $labelsOk = if ($isEn) {
           ($lblFocus -eq 'Focus' -and $lblClear -eq 'Original' -and $lblCopy -eq 'Copy' -and $lblCopied -eq 'Copied' -and $lblCopyImg -eq 'Copy Image')
         } else {
@@ -437,6 +592,12 @@ try {
           win32Visible = $w32Vis
           topmost = [bool]$win.Topmost
           labelsOk = [bool]$labelsOk
+          scrollFocusable = [bool]$scroll.Focusable
+          bodyDraggable = [bool]$bodyDraggable
+          buttonExcluded = [bool]$buttonExcluded
+          dragBodyTriggered = [bool]$dragBodyTriggered
+          dragButtonIgnored = [bool]$dragButtonIgnored
+          movedOk = [bool]$movedOk
           width = [Math]::Round($win.ActualWidth)
           height = [Math]::Round($win.ActualHeight)
           hasHwnd = ($hwndCheck -ne [IntPtr]::Zero)

@@ -142,6 +142,12 @@ test('desktop-pin v2.3.0 engine: pure-vector semantic blocks, XSS escaping, macO
   assert.ok(ps1Src.includes('ExitAllFrames') && ps1Src.includes('$win.Hide()') && ps1Src.includes('ErrorActionPreference') && ps1Src.includes('errorLogPath'), 'pin-windows.ps1 must include double-reveal, ErrorActionPreference Stop, and error logging');
   assert.equal(ps1Src.includes('[string]::new([char[]]'), false, 'pin-windows.ps1 must avoid PS 5.1 [string]::new([char[]]) array-unpacking bug');
   assert.ok(ps1Src.includes('fillColorArgb') && ps1Src.includes('hitTextColor'), 'pin-windows.ps1 must consume 8-color dual-token colors');
+  assert.ok(ps1Src.includes('$scroll.Focusable = $false'), 'pin-windows.ps1 must set $scroll.Focusable = $false so ScrollViewer does not swallow drag clicks');
+  assert.ok(ps1Src.includes('Add_PreviewMouseLeftButtonDown') && ps1Src.includes('Test-IsInteractiveSource') && ps1Src.includes('FrameworkContentElement') && ps1Src.includes('Start-ManualDrag'), 'pin-windows.ps1 must wire tunneling PreviewMouseLeftButtonDown drag with FrameworkContentElement-safe interactive exclusion and manual pointer-capture fallback');
+  assert.equal(ps1Src.includes('try { $win.DragMove() } catch {}'), false, 'pin-windows.ps1 must not silently swallow DragMove exceptions');
+  const selfTestIdx = ps1Src.indexOf('if ($selfTestMs -gt 0 -and $selfTestOut)');
+  const addTypeMemberIdx = ps1Src.indexOf('Add-Type -MemberDefinition');
+  assert.ok(selfTestIdx > 0 && addTypeMemberIdx > selfTestIdx, 'Add-Type -MemberDefinition must only appear inside selfTestMs block to avoid startup csc.exe lag');
 
   const failLogs = [];
   const winFailMgr = createDesktopPinManager({
@@ -274,6 +280,18 @@ test('Chromium E2E + visual QA: zero-flash semantic block extraction (no half-cu
       clearBtn?.click();
       const afterClearMode = pinCard ? pinCard.getAttribute('data-mode') : '';
 
+      // Drag fallback card from highlighted text body
+      const dragTarget = pinCard?.querySelector('.ag-ann-inpage-hit') || pinCard;
+      const beforeRect = pinCard ? pinCard.getBoundingClientRect() : { left: 0, top: 0 };
+      const sx = beforeRect.left + 24;
+      const sy = beforeRect.top + 24;
+      dragTarget?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, clientX: sx, clientY: sy, pointerId: 1, bubbles: true, cancelable: true }));
+      pinCard?.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, clientX: sx + 80, clientY: sy + 55, pointerId: 1, bubbles: true, cancelable: true }));
+      pinCard?.dispatchEvent(new PointerEvent('pointerup', { button: 0, buttons: 0, clientX: sx + 80, clientY: sy + 55, pointerId: 1, bubbles: true, cancelable: true }));
+      const afterRect = pinCard ? pinCard.getBoundingClientRect() : { left: 0, top: 0 };
+      const dragMovedX = Math.round(afterRect.left - beforeRect.left);
+      const dragMovedY = Math.round(afterRect.top - beforeRect.top);
+
       document.title = 'V23_E2E_OK:' + JSON.stringify({
         errors,
         hasBothBtns,
@@ -286,6 +304,8 @@ test('Chromium E2E + visual QA: zero-flash semantic block extraction (no half-cu
         leakedNextPara: fullCardText.includes('这一段不应被半截切进'),
         initialMode,
         afterClearMode,
+        dragMovedX,
+        dragMovedY,
       });
     })();
   </script>
@@ -308,6 +328,7 @@ test('Chromium E2E + visual QA: zero-flash semantic block extraction (no half-cu
   assert.equal(rE2e.leakedNextPara, false, 'must NOT bleed unrelated neighboring paragraphs');
   assert.equal(rE2e.initialMode, 'focus');
   assert.equal(rE2e.afterClearMode, 'clear');
+  assert.ok(rE2e.dragMovedX >= 40 && rE2e.dragMovedY >= 30, `in-page fallback pin must drag cleanly from text body (got dx=${rE2e.dragMovedX}, dy=${rE2e.dragMovedY})`);
 
   // Part B: Standalone Pure-Vector Desktop Pin Card behavioral & visual verification (Focus, Original, Hover-Only Bar, Wheel Zoom, Right-Click Copy Image)
   const sampleBlocks = [
@@ -670,6 +691,12 @@ test('Windows real WPF desktop pin parses cleanly and opens a visible topmost wi
     assert.equal(report.win32Visible, true, `Win32 IsWindowVisible must be true (got ${JSON.stringify(report)})`);
     assert.equal(report.topmost, true, `WPF Topmost must be true (got ${JSON.stringify(report)})`);
     assert.equal(report.labelsOk, true, `Chinese toolbar labels must render exact lengths without PS 5.1 constructor unpacking (got ${JSON.stringify(report)})`);
+    assert.equal(report.scrollFocusable, false, `ScrollViewer.Focusable must be false (got ${JSON.stringify(report)})`);
+    assert.equal(report.bodyDraggable, true, `body TextBlock and Run must be draggable (got ${JSON.stringify(report)})`);
+    assert.equal(report.buttonExcluded, true, `toolbar buttons must be excluded from drag (got ${JSON.stringify(report)})`);
+    assert.equal(report.dragBodyTriggered, true, `PreviewMouseLeftButtonDown on body must initiate drag (got ${JSON.stringify(report)})`);
+    assert.equal(report.dragButtonIgnored, true, `PreviewMouseLeftButtonDown on close button must not initiate drag (got ${JSON.stringify(report)})`);
+    assert.equal(report.movedOk, true, `window Left/Top update must move Win32 HWND rect (got ${JSON.stringify(report)})`);
     assert.ok(report.width >= 300 && report.height >= 60, `window dimensions must be valid (got ${JSON.stringify(report)})`);
     assert.equal(logBody.includes('pin-windows error'), false, `daemon.log must contain zero pin-windows errors (got ${logBody})`);
   } finally {

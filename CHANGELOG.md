@@ -2,6 +2,19 @@
 
 **English** | [简体中文](CHANGELOG.zh-CN.md)
 
+## v2.7.4 — Fix Windows Desktop Pin Window Dragging & Harden Fallback Card Drag
+
+### Bug Fixes
+- **Windows Native WPF Desktop Pin Dragging (`src/native/pin-windows.ps1`)**:
+  - Set `$scroll.Focusable = $false` so WPF's `ScrollViewer` no longer consumes `MouseLeftButtonDown` (`e.Handled = true`) before bubbling to window drag logic.
+  - Switched dragging to tunneling `PreviewMouseLeftButtonDown` with `Test-IsInteractiveSource` (handling both `Visual`/`Visual3D` and `FrameworkContentElement`/`ContentElement` such as highlighted `Run` nodes) so toolbar buttons, scrollbars, thumbs, and menu items remain interactive while any body click drags smoothly.
+  - Added `Transparent` backgrounds on `$rootGrid`/`$contentPanel`/`$scroll`, `Cursors::SizeAll` on `$outer`, `Cursors::Arrow` + `Hidden` visibility on `$bar` (avoiding hover layout reflow and keeping toolbar visible while dragging), logged `DragMove()` exceptions, and added a pure-WPF pointer-capture fallback drag (`Start-ManualDrag` / `Stop-ManualDrag` with `CompositionTarget.TransformFromDevice` DPI scaling, zero startup `csc.exe`, 100% pure ASCII).
+  - Moved `Esc` close handling to `PreviewKeyDown` so it keeps working after clicking toolbar buttons.
+- **In-Page Fallback Pin Drag Hardening (`src/client/annotator-client.js`, `src/client/styles.css`)**:
+  - Added `user-select: none`, `-webkit-user-select: none`, and `touch-action: none` on `.ag-ann-inpage-pin`, `ev.preventDefault()` on `pointerdown`, `lostpointercapture` cleanup, and zoom-scaled `clampPosition` dimensions.
+- **Regression Tests (`tests/desktop-pin.test.mjs`)**:
+  - Added static contract assertions for `pin-windows.ps1`, Chromium E2E drag assertions for `.ag-ann-inpage-pin`, and `win32` CI self-test checks covering `scrollFocusable`, `bodyDraggable`, `buttonExcluded`, synthetic `PreviewMouseLeftButtonDownEvent`, and Win32 `GetWindowRect` movement.
+
 ## v2.7.3 — Keep Nav Dots, Margin Badges & Watercolor Layer Beneath Fullscreen Host Modals
 
 ### Bug Fixes

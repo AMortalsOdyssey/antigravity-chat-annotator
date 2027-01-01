@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | **简体中文**
 
+## v2.7.4 — 修复 Windows 置顶图钉窗口无法拖动并加固页内降级卡片拖拽
+
+### 问题修复
+- **修复 Windows 原生 WPF 置顶卡片无法拖动（`src/native/pin-windows.ps1`）**：
+  - 将 `$scroll.Focusable` 设为 `$false`，解决 WPF `ScrollViewer` 默认聚焦吞掉 `MouseLeftButtonDown`（标记 `e.Handled = true`）导致冒泡到 `$win` 的 `DragMove()` 无法触发的问题。
+  - 改用隧道事件 `PreviewMouseLeftButtonDown` 与兼容 `Visual`/`Visual3D` 及 `FrameworkContentElement`/`ContentElement`（如高亮 `Run` 文本）的 `Test-IsInteractiveSource` 判断，排除工具栏按钮、滚动条、滑块与菜单项，正文任意位置均可拖动。
+  - 为 `$rootGrid`/`$contentPanel`/`$scroll` 补充 `Transparent` 背景，`$outer` 设 `Cursors::SizeAll` 光标，`$bar` 设 `Cursors::Arrow` 并由 `Collapsed` 改为 `Hidden`（消除悬停重排，拖拽期间保持显示）；不再静默吞掉 `DragMove()` 异常，并在抛错时自动回退到纯 WPF 指针捕获拖拽（`Start-ManualDrag` / `Stop-ManualDrag` + `CompositionTarget.TransformFromDevice` DPI 换算，启动零 `csc.exe`，保持 100% 纯 ASCII）。
+  - 将 `Esc` 关闭改为 `PreviewKeyDown`，确保点击工具栏按钮后仍可用快捷键关闭。
+- **加固页内降级悬浮卡片拖拽（`src/client/annotator-client.js`、`src/client/styles.css`）**：
+  - 为 `.ag-ann-inpage-pin` 增加 `user-select: none`、`-webkit-user-select: none` 与 `touch-action: none`；`pointerdown` 补 `ev.preventDefault()`，监听 `lostpointercapture`，并按当前 `scale` 计算边界钳制尺寸。
+- **回归测试（`tests/desktop-pin.test.mjs`）**：
+  - 补充 `pin-windows.ps1` 静态契约检查、页内降级卡片 Chromium E2E 拖拽位移断言，以及 `windows-latest` CI `win32` 实机自检（`scrollFocusable`、`bodyDraggable`、`buttonExcluded`、合成 `PreviewMouseLeftButtonDownEvent` 与 Win32 `GetWindowRect` 位移验证）。
+
 ## v2.7.3 — 修复左侧导航红点、页边徽章与水彩层穿透全屏表格/图表弹窗
 
 ### 问题修复

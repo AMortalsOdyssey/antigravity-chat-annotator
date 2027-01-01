@@ -1928,6 +1928,9 @@ html[data-ag-ann-theme="dark"]::highlight(ag-ann-hl-flash) {
   display: flex;
   flex-direction: column;
   cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
 .ag-ann-inpage-pin:active { cursor: grabbing; }
 .ag-ann-inpage-pin[data-color="sage"] { border-top-color: var(--ann-sage); }

@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const SERVER_INFO = {
   name: 'chat-annotator',
-  version: '2.7.3',
+  version: '2.7.4',
 };
 const MAX_MCP_LINE_BYTES = 512 * 1024;
 
